@@ -19,9 +19,9 @@ const WASM_URL =
 const MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 
-const HOLD_MS = 900;
-const TARGET_RADIUS = 0.13;
-const DETECTION_INTERVAL = 55;
+const HOLD_MS = 750;
+const TARGET_RADIUS = 0.14;
+const FRAME_INTERVAL = 50;
 
 export default function TrainingSession({
   onComplete,
@@ -29,59 +29,77 @@ export default function TrainingSession({
 }) {
   const challenge = ACTIVE_CHALLENGES[0];
 
-  const [cameraState, setCameraState] =
-    useState("idle");
-
+  const [cameraState, setCameraState] = useState("idle");
   const [status, setStatus] = useState(
     "Enable the camera to begin."
   );
-
-  const [movementState, setMovementState] =
-    useState("waiting");
-
-  const [accuracy, setAccuracy] =
-    useState(0);
-
-  const [elapsed, setElapsed] =
-    useState(0);
-
-  const [errors, setErrors] =
-    useState(0);
-
-  const [holdProgress, setHoldProgress] =
-    useState(0);
-
-  const [targetPosition, setTargetPosition] =
-    useState(null);
-
-  const [debugError, setDebugError] =
-    useState("");
+  const [movementState, setMovementState] = useState(
+    "waiting"
+  );
+  const [accuracy, setAccuracy] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const [errors, setErrors] = useState(0);
+  const [holdProgress, setHoldProgress] = useState(0);
+  const [targetPosition, setTargetPosition] = useState(null);
+  const [handDetected, setHandDetected] = useState(false);
+  const [debugError, setDebugError] = useState("");
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+
   const streamRef = useRef(null);
-  const handRef = useRef(null);
+  const handLandmarkerRef = useRef(null);
   const animationRef = useRef(null);
+  const timerRef = useRef(null);
 
-  const lastVideoTimeRef = useRef(-1);
-  const lastDetectionRef = useRef(0);
-
-  const startTimeRef = useRef(0);
-  const holdStartRef = useRef(0);
-
+  const targetRef = useRef(null);
   const startPointRef = useRef(null);
+  const selectedHandRef = useRef(null);
 
+  const holdStartRef = useRef(0);
+  const sessionStartRef = useRef(0);
+  const lastDetectionRef = useRef(0);
+  const lastVideoTimeRef = useRef(-1);
+
+  const accuracySamplesRef = useRef([]);
   const errorCountRef = useRef(0);
-  const lastErrorRef = useRef(0);
+  const targetAttemptedRef = useRef(false);
 
-  const accuracySamplesRef =
-    useRef([]);
+  const finishingRef = useRef(false);
 
-  const finishingRef =
-    useRef(false);
+  const stopEverything = () => {
+    if (animationRef.current) {
+      cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
+    }
 
-  const movementStateRef =
-    useRef("waiting");
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+
+    if (streamRef.current) {
+      streamRef.current
+        .getTracks()
+        .forEach((track) => track.stop());
+
+      streamRef.current = null;
+    }
+
+    if (handLandmarkerRef.current) {
+      try {
+        handLandmarkerRef.current.close();
+      } catch {
+        // Ignore cleanup errors.
+      }
+
+      handLandmarkerRef.current = null;
+    }
+
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -89,63 +107,21 @@ export default function TrainingSession({
     };
   }, []);
 
-  const setMovement = (value) => {
-    movementStateRef.current = value;
-    setMovementState(value);
-  };
-
-  const stopEverything = () => {
-    if (animationRef.current) {
-      cancelAnimationFrame(
-        animationRef.current
-      );
-
-      animationRef.current = null;
-    }
-
-    if (streamRef.current) {
-      streamRef.current
-        .getTracks()
-        .forEach((track) =>
-          track.stop()
-        );
-
-      streamRef.current = null;
-    }
-
-    if (handRef.current) {
-      try {
-        handRef.current.close();
-      } catch {
-        // Ignore cleanup errors.
-      }
-
-      handRef.current = null;
-    }
-
-    if (videoRef.current) {
-      videoRef.current.srcObject =
-        null;
-    }
-  };
-
-  const drawHand = (
-    hand,
+  const drawHands = (
+    hands,
     canvas,
     ctx
   ) => {
-    if (!hand) return;
+    ctx.clearRect(
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
 
-    const points =
-      hand.map((landmark) => ({
-        x:
-          landmark.x *
-          canvas.width,
-
-        y:
-          landmark.y *
-          canvas.height,
-      }));
+    if (!hands?.length) {
+      return;
+    }
 
     const connections = [
       [0, 1],
@@ -171,113 +147,77 @@ export default function TrainingSession({
       [19, 20],
     ];
 
-    ctx.strokeStyle =
-      movementStateRef.current ===
-      "holding" ||
-      movementStateRef.current ===
-      "success"
-        ? "rgba(115,255,157,0.98)"
-        : "rgba(255,255,255,0.88)";
+    hands.forEach((hand, handIndex) => {
+      const isSelected =
+        selectedHandRef.current ===
+        handIndex;
 
-    ctx.lineWidth = 3;
-
-    connections.forEach(
-      ([a, b]) => {
-        if (!points[a] || !points[b])
-          return;
-
-        ctx.beginPath();
-
-        ctx.moveTo(
-          points[a].x,
-          points[a].y
-        );
-
-        ctx.lineTo(
-          points[b].x,
-          points[b].y
-        );
-
-        ctx.stroke();
-      }
-    );
-
-    ctx.fillStyle =
-      movementStateRef.current ===
-      "holding" ||
-      movementStateRef.current ===
-      "success"
-        ? "#73ff9d"
-        : "#ffffff";
-
-    points.forEach((point) => {
-      ctx.beginPath();
-
-      ctx.arc(
-        point.x,
-        point.y,
-        4,
-        0,
-        Math.PI * 2
+      const points = hand.map(
+        (landmark) => ({
+          x:
+            landmark.x *
+            canvas.width,
+          y:
+            landmark.y *
+            canvas.height,
+        })
       );
 
-      ctx.fill();
+      ctx.strokeStyle =
+        isSelected
+          ? "#73ff9d"
+          : "rgba(255,255,255,0.7)";
+
+      ctx.lineWidth =
+        isSelected ? 4 : 2;
+
+      connections.forEach(
+        ([a, b]) => {
+          if (
+            !points[a] ||
+            !points[b]
+          ) {
+            return;
+          }
+
+          ctx.beginPath();
+
+          ctx.moveTo(
+            points[a].x,
+            points[a].y
+          );
+
+          ctx.lineTo(
+            points[b].x,
+            points[b].y
+          );
+
+          ctx.stroke();
+        }
+      );
+
+      ctx.fillStyle =
+        isSelected
+          ? "#73ff9d"
+          : "#ffffff";
+
+      points.forEach(
+        (point) => {
+          ctx.beginPath();
+
+          ctx.arc(
+            point.x,
+            point.y,
+            isSelected ? 5 : 3,
+            0,
+            Math.PI * 2
+          );
+
+          ctx.fill();
+        }
+      );
     });
   };
-
-  const findRightHand =
-    (result) => {
-      if (
-        !result?.landmarks ||
-        !result?.handednesses
-      ) {
-        return null;
-      }
-
-      for (
-        let i = 0;
-        i <
-        result.landmarks.length;
-        i++
-      ) {
-        const handedness =
-          result.handednesses?.[i]?.[0];
-
-        const name =
-          handedness?.categoryName;
-
-        if (
-          name?.toLowerCase() ===
-          "right"
-        ) {
-          return result.landmarks[i];
-        }
-      }
-
-      return null;
-    };
-
-  const createTarget =
-    (startPoint) => {
-      const target = {
-        x: clamp(
-          startPoint.x,
-          0.18,
-          0.82
-        ),
-
-        y: clamp(
-          startPoint.y - 0.25,
-          0.12,
-          0.72
-        ),
-      };
-
-      startPointRef.current =
-        startPoint;
-
-      setTargetPosition(target);
-    };
 
   const finishTask = () => {
     if (finishingRef.current) {
@@ -286,25 +226,25 @@ export default function TrainingSession({
 
     finishingRef.current = true;
 
-    const duration =
-      Math.max(
-        0.1,
-        (performance.now() -
-          startTimeRef.current) /
-          1000
-      );
+    const duration = Math.max(
+      0.1,
+      (performance.now() -
+        sessionStartRef.current) /
+        1000
+    );
 
     const samples =
       accuracySamplesRef.current;
 
     const finalAccuracy =
-      samples.length
+      samples.length > 0
         ? Math.round(
             samples.reduce(
               (sum, value) =>
                 sum + value,
               0
-            ) / samples.length
+            ) /
+              samples.length
           )
         : accuracy;
 
@@ -315,39 +255,30 @@ export default function TrainingSession({
       calculateTaskScore({
         accuracy:
           finalAccuracy,
-
         duration,
-
         errors:
           finalErrors,
       });
 
-    const result = {
+    const taskResult = {
       taskId: challenge.id,
-
-      taskName:
-        challenge.name,
-
+      taskName: challenge.name,
       hand: "right",
-
       duration:
         Number(
           duration.toFixed(1)
         ),
-
       accuracy:
         finalAccuracy,
-
       errors:
         finalErrors,
-
       attempts:
-        finalErrors + 1,
-
+        Math.max(
+          1,
+          finalErrors + 1
+        ),
       score,
-
       completed: true,
-
       timestamp:
         new Date().toISOString(),
     };
@@ -356,351 +287,404 @@ export default function TrainingSession({
 
     onComplete({
       sessionId: Date.now(),
-
       date:
         new Date().toISOString(),
-
       duration,
-
-      overallScore:
-        score,
-
+      overallScore: score,
       averageAccuracy:
         finalAccuracy,
-
-      averageTime:
-        duration,
-
+      averageTime: duration,
       totalErrors:
         finalErrors,
-
-      tasks: [result],
+      tasks: [taskResult],
     });
   };
 
-  const processFrame =
-    (timestamp) => {
-      const video =
-        videoRef.current;
+  const processFrame = (
+    timestamp
+  ) => {
+    const video =
+      videoRef.current;
 
-      const canvas =
-        canvasRef.current;
+    const canvas =
+      canvasRef.current;
 
-      const hand =
-        handRef.current;
+    const landmarker =
+      handLandmarkerRef.current;
 
-      if (
-        !video ||
-        !canvas ||
-        !hand ||
-        video.readyState < 2
-      ) {
-        animationRef.current =
-          requestAnimationFrame(
-            processFrame
-          );
-
-        return;
-      }
-
-      if (
-        timestamp -
-          lastDetectionRef.current <
-        DETECTION_INTERVAL
-      ) {
-        animationRef.current =
-          requestAnimationFrame(
-            processFrame
-          );
-
-        return;
-      }
-
-      if (
-        video.currentTime ===
-        lastVideoTimeRef.current
-      ) {
-        animationRef.current =
-          requestAnimationFrame(
-            processFrame
-          );
-
-        return;
-      }
-
-      lastDetectionRef.current =
-        timestamp;
-
-      lastVideoTimeRef.current =
-        video.currentTime;
-
-      try {
-        const result =
-          hand.detectForVideo(
-            video,
-            timestamp
-          );
-
-        const ctx =
-          canvas.getContext("2d");
-
-        canvas.width =
-          video.videoWidth;
-
-        canvas.height =
-          video.videoHeight;
-
-        ctx.clearRect(
-          0,
-          0,
-          canvas.width,
-          canvas.height
-        );
-
-        const rightHand =
-          findRightHand(result);
-
-        if (!rightHand) {
-          setMovement(
-            "waiting"
-          );
-
-          setStatus(
-            "Show your RIGHT hand clearly to the camera."
-          );
-
-          setAccuracy(0);
-
-          setHoldProgress(0);
-
-          holdStartRef.current =
-            0;
-
-          animationRef.current =
-            requestAnimationFrame(
-              processFrame
-            );
-
-          return;
-        }
-
-        drawHand(
-          rightHand,
-          canvas,
-          ctx
-        );
-
-        const fingertip =
-          rightHand[8];
-
-        if (!fingertip) {
-          animationRef.current =
-            requestAnimationFrame(
-              processFrame
-            );
-
-          return;
-        }
-
-        /*
-         * First visible right-hand
-         * position becomes the starting
-         * point. The target is generated
-         * above it.
-         */
-        if (
-          !startPointRef.current
-        ) {
-          createTarget({
-            x: fingertip.x,
-            y: fingertip.y,
-          });
-
-          setStatus(
-            "Now raise your RIGHT hand into the target."
-          );
-
-          animationRef.current =
-            requestAnimationFrame(
-              processFrame
-            );
-
-          return;
-        }
-
-        const target =
-          targetPosition;
-
-        if (!target) {
-          animationRef.current =
-            requestAnimationFrame(
-              processFrame
-            );
-
-          return;
-        }
-
-        const currentDistance =
-          distance(
-            fingertip,
-            target
-          );
-
-        const currentAccuracy =
-          accuracyFromDistance(
-            currentDistance,
-            0.30
-          );
-
-        setAccuracy(
-          currentAccuracy
-        );
-
-        const startPoint =
-          startPointRef.current;
-
-        const movedUp =
-          fingertip.y <
-          startPoint.y - 0.12;
-
-        const inTarget =
-          currentDistance <=
-            TARGET_RADIUS &&
-          movedUp;
-
-        /*
-         * Error:
-         * the right hand begins moving
-         * significantly but is still far
-         * from the target.
-         */
-        const significantMovement =
-          distance(
-            fingertip,
-            startPoint
-          ) > 0.18;
-
-        if (
-          significantMovement &&
-          !inTarget &&
-          timestamp -
-            lastErrorRef.current >
-            1800
-        ) {
-          lastErrorRef.current =
-            timestamp;
-
-          errorCountRef.current +=
-            1;
-
-          setErrors(
-            errorCountRef.current
-          );
-        }
-
-        if (inTarget) {
-          accuracySamplesRef.current.push(
-            currentAccuracy
-          );
-
-          if (!holdStartRef.current) {
-            holdStartRef.current =
-              timestamp;
-          }
-
-          const held =
-            timestamp -
-            holdStartRef.current;
-
-          const progress =
-            clamp(
-              (held / HOLD_MS) *
-                100,
-              0,
-              100
-            );
-
-          setHoldProgress(
-            progress
-          );
-
-          setMovement(
-            "holding"
-          );
-
-          setStatus(
-            progress >= 100
-              ? "Perfect!"
-              : "Hold steady..."
-          );
-
-          if (
-            held >=
-            HOLD_MS
-          ) {
-            setMovement(
-              "success"
-            );
-
-            setStatus(
-              "Challenge complete ✓"
-            );
-
-            window.setTimeout(
-              finishTask,
-              350
-            );
-          }
-        } else {
-          holdStartRef.current =
-            0;
-
-          setHoldProgress(
-            0
-          );
-
-          setMovement(
-            "waiting"
-          );
-
-          if (
-            currentAccuracy >=
-            65
-          ) {
-            setStatus(
-              "Almost there — move into the target."
-            );
-          } else {
-            setStatus(
-              "Raise your RIGHT hand into the target."
-            );
-          }
-        }
-      } catch (error) {
-        console.error(
-          "Hand detection error:",
-          error
-        );
-
-        setDebugError(
-          error?.message ||
-            String(error)
-        );
-
-        setCameraState(
-          "error"
-        );
-
-        stopEverything();
-
-        return;
-      }
-
+    if (
+      !video ||
+      !canvas ||
+      !landmarker ||
+      video.readyState < 2
+    ) {
       animationRef.current =
         requestAnimationFrame(
           processFrame
         );
-    };
+
+      return;
+    }
+
+    if (
+      timestamp -
+        lastDetectionRef.current <
+      FRAME_INTERVAL
+    ) {
+      animationRef.current =
+        requestAnimationFrame(
+          processFrame
+        );
+
+      return;
+    }
+
+    if (
+      video.currentTime ===
+      lastVideoTimeRef.current
+    ) {
+      animationRef.current =
+        requestAnimationFrame(
+          processFrame
+        );
+
+      return;
+    }
+
+    lastDetectionRef.current =
+      timestamp;
+
+    lastVideoTimeRef.current =
+      video.currentTime;
+
+    try {
+      const result =
+        landmarker.detectForVideo(
+          video,
+          timestamp
+        );
+
+      const hands =
+        result.landmarks || [];
+
+      const ctx =
+        canvas.getContext("2d");
+
+      canvas.width =
+        video.videoWidth || 640;
+
+      canvas.height =
+        video.videoHeight || 480;
+
+      drawHands(
+        hands,
+        canvas,
+        ctx
+      );
+
+      if (!hands.length) {
+        setHandDetected(false);
+        setMovementState(
+          "waiting"
+        );
+        setAccuracy(0);
+        setHoldProgress(0);
+
+        holdStartRef.current = 0;
+
+        setStatus(
+          "Show your RIGHT hand clearly to the camera."
+        );
+
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+
+        return;
+      }
+
+      setHandDetected(true);
+
+      /*
+       * We intentionally use the first
+       * clearly detected hand for this
+       * calibration task.
+       *
+       * The user is instructed to show
+       * only the right hand.
+       *
+       * This avoids relying on webcam
+       * mirror handedness while we build
+       * the movement engine.
+       */
+      if (
+        selectedHandRef.current ===
+        null
+      ) {
+        selectedHandRef.current = 0;
+      }
+
+      const hand =
+        hands[
+          selectedHandRef.current
+        ];
+
+      if (!hand) {
+        selectedHandRef.current = 0;
+
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+
+        return;
+      }
+
+      const wrist = hand[0];
+
+      if (!wrist) {
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+
+        return;
+      }
+
+      /*
+       * Calibration:
+       *
+       * The first stable wrist position
+       * becomes the starting position.
+       *
+       * The target is placed above it.
+       */
+      if (
+        !startPointRef.current
+      ) {
+        startPointRef.current = {
+          x: wrist.x,
+          y: wrist.y,
+        };
+
+        const target = {
+          x: clamp(
+            wrist.x,
+            0.18,
+            0.82
+          ),
+
+          y: clamp(
+            wrist.y - 0.28,
+            0.12,
+            0.72
+          ),
+        };
+
+        targetRef.current =
+          target;
+
+        setTargetPosition(
+          target
+        );
+
+        setStatus(
+          "Move your RIGHT hand upward into the target."
+        );
+
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+
+        return;
+      }
+
+      const target =
+        targetRef.current;
+
+      if (!target) {
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+
+        return;
+      }
+
+      const currentDistance =
+        distance(
+          wrist,
+          target
+        );
+
+      const currentAccuracy =
+        accuracyFromDistance(
+          currentDistance,
+          0.30
+        );
+
+      setAccuracy(
+        currentAccuracy
+      );
+
+      const movedUp =
+        wrist.y <
+        startPointRef.current.y -
+          0.08;
+
+      const inTarget =
+        currentDistance <=
+          TARGET_RADIUS &&
+        movedUp;
+
+      /*
+       * An attempt is counted when the
+       * player has moved meaningfully
+       * upward but hasn't reached the
+       * target.
+       */
+      const meaningfulMovement =
+        wrist.y <
+        startPointRef.current.y -
+          0.10;
+
+      if (
+        meaningfulMovement &&
+        !inTarget
+      ) {
+        targetAttemptedRef.current =
+          true;
+      }
+
+      /*
+       * Count an error when the user
+       * gets close to the target,
+       * enters it, but drops out before
+       * completing the hold.
+       */
+      if (
+        targetAttemptedRef.current &&
+        !inTarget &&
+        holdStartRef.current &&
+        timestamp -
+          lastDetectionRef.current >
+          0
+      ) {
+        errorCountRef.current =
+          errorCountRef.current + 1;
+
+        setErrors(
+          errorCountRef.current
+        );
+
+        holdStartRef.current = 0;
+        targetAttemptedRef.current =
+          false;
+      }
+
+      if (inTarget) {
+        accuracySamplesRef.current.push(
+          currentAccuracy
+        );
+
+        if (
+          !holdStartRef.current
+        ) {
+          holdStartRef.current =
+            timestamp;
+        }
+
+        const heldFor =
+          timestamp -
+          holdStartRef.current;
+
+        const progress =
+          clamp(
+            (heldFor /
+              HOLD_MS) *
+              100,
+            0,
+            100
+          );
+
+        setHoldProgress(
+          progress
+        );
+
+        setMovementState(
+          "holding"
+        );
+
+        setStatus(
+          progress >= 100
+            ? "Great!"
+            : "Hold your hand steady..."
+        );
+
+        if (
+          heldFor >=
+          HOLD_MS
+        ) {
+          setMovementState(
+            "success"
+          );
+
+          setStatus(
+            "Challenge complete ✓"
+          );
+
+          window.setTimeout(
+            finishTask,
+            300
+          );
+        }
+      } else {
+        holdStartRef.current = 0;
+        setHoldProgress(0);
+        setMovementState(
+          "waiting"
+        );
+
+        if (
+          currentAccuracy >=
+          70
+        ) {
+          setStatus(
+            "Almost there — move closer to the target."
+          );
+        } else {
+          setStatus(
+            "Move your RIGHT hand upward into the target."
+          );
+        }
+      }
+    } catch (error) {
+      console.error(
+        "Hand tracking error:",
+        error
+      );
+
+      setDebugError(
+        error?.message ||
+          String(error)
+      );
+
+      setCameraState(
+        "error"
+      );
+
+      stopEverything();
+
+      return;
+    }
+
+    animationRef.current =
+      requestAnimationFrame(
+        processFrame
+      );
+  };
 
   const startCamera =
     async () => {
@@ -709,9 +693,7 @@ export default function TrainingSession({
           "loading"
         );
 
-        setDebugError(
-          ""
-        );
+        setDebugError("");
 
         setStatus(
           "Requesting camera access..."
@@ -723,7 +705,7 @@ export default function TrainingSession({
             .getUserMedia
         ) {
           throw new Error(
-            "Camera API is unavailable in this browser context."
+            "Camera API is unavailable."
           );
         }
 
@@ -759,7 +741,7 @@ export default function TrainingSession({
             WASM_URL
           );
 
-        const handLandmarker =
+        const landmarker =
           await HandLandmarker.createFromOptions(
             vision,
             {
@@ -787,8 +769,8 @@ export default function TrainingSession({
             }
           );
 
-        handRef.current =
-          handLandmarker;
+        handLandmarkerRef.current =
+          landmarker;
 
         const video =
           videoRef.current;
@@ -803,7 +785,7 @@ export default function TrainingSession({
                 () =>
                   reject(
                     new Error(
-                      "Camera video did not start within 8 seconds."
+                      "Camera video did not start."
                     )
                   ),
                 8000
@@ -822,15 +804,18 @@ export default function TrainingSession({
 
         await video.play();
 
+        selectedHandRef.current =
+          null;
+
         startPointRef.current =
+          null;
+
+        targetRef.current =
           null;
 
         setTargetPosition(
           null
         );
-
-        startTimeRef.current =
-          performance.now();
 
         holdStartRef.current =
           0;
@@ -838,11 +823,14 @@ export default function TrainingSession({
         errorCountRef.current =
           0;
 
-        lastErrorRef.current =
-          0;
+        targetAttemptedRef.current =
+          false;
 
         accuracySamplesRef.current =
           [];
+
+        finishingRef.current =
+          false;
 
         lastVideoTimeRef.current =
           -1;
@@ -850,14 +838,15 @@ export default function TrainingSession({
         lastDetectionRef.current =
           0;
 
-        finishingRef.current =
-          false;
+        sessionStartRef.current =
+          performance.now();
 
-        setElapsed(0);
-        setErrors(0);
         setAccuracy(0);
+        setErrors(0);
+        setElapsed(0);
         setHoldProgress(0);
-        setMovement(
+        setHandDetected(false);
+        setMovementState(
           "waiting"
         );
         setCameraState(
@@ -865,28 +854,25 @@ export default function TrainingSession({
         );
 
         setStatus(
-          "Show your RIGHT hand to begin."
+          "Show ONLY your RIGHT hand to begin."
         );
 
-        const timer =
+        timerRef.current =
           window.setInterval(
             () => {
               if (
-                startTimeRef.current &&
+                sessionStartRef.current &&
                 !finishingRef.current
               ) {
                 setElapsed(
                   (performance.now() -
-                    startTimeRef.current) /
+                    sessionStartRef.current) /
                     1000
                 );
               }
             },
             100
           );
-
-        video.dataset.timer =
-          String(timer);
 
         animationRef.current =
           requestAnimationFrame(
@@ -909,12 +895,18 @@ export default function TrainingSession({
             String(error)
         );
 
-        setStatus(
+        if (
           error?.name ===
-            "NotAllowedError"
-            ? "Camera permission was blocked."
-            : "MoveSync could not start the hand tracker."
-        );
+          "NotAllowedError"
+        ) {
+          setStatus(
+            "Camera permission was blocked. Allow camera access and try again."
+          );
+        } else {
+          setStatus(
+            "MoveSync could not start the hand tracker."
+          );
+        }
       }
     };
 
@@ -1003,6 +995,38 @@ export default function TrainingSession({
             </div>
 
             {cameraState ===
+              "ready" && (
+              <div
+                className="hand-status"
+                style={{
+                  position:
+                    "absolute",
+                  bottom: 18,
+                  left: 18,
+                  zIndex: 5,
+                  padding:
+                    "8px 12px",
+                  borderRadius:
+                    "999px",
+                  background:
+                    "rgba(0,0,0,0.45)",
+                  color:
+                    "white",
+                  fontSize:
+                    "10px",
+                  fontWeight:
+                    800,
+                  letterSpacing:
+                    "0.1em",
+                }}
+              >
+                {handDetected
+                  ? "HAND DETECTED"
+                  : "SHOW RIGHT HAND"}
+              </div>
+            )}
+
+            {cameraState ===
               "idle" && (
               <div className="camera-overlay">
                 <div className="camera-icon">
@@ -1014,10 +1038,12 @@ export default function TrainingSession({
                 </h2>
 
                 <p>
-                  MoveSync will detect
-                  your hand position
-                  directly in the
-                  browser.
+                  Show only your
+                  right hand clearly
+                  to the camera.
+                  MoveSync will
+                  calibrate your
+                  starting position.
                 </p>
 
                 <button
@@ -1124,11 +1150,15 @@ export default function TrainingSession({
               </h2>
 
               <p className="challenge-copy">
-                First, show your right
-                hand. Move the tip of
-                your index finger upward
-                into the target and hold
-                it steady.
+                Show only your
+                right hand. The
+                first position is
+                calibrated
+                automatically.
+                Then move your hand
+                upward into the
+                target and hold it
+                steady.
               </p>
             </div>
 
@@ -1236,7 +1266,7 @@ export default function TrainingSession({
                     );
 
                     setStatus(
-                      "Press Enable Camera to begin."
+                      "Enable the camera to begin."
                     );
                   }}
                 >
