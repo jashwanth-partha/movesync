@@ -1,50 +1,69 @@
 export function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max);
+  return Math.min(
+    Math.max(value, min),
+    max
+  );
 }
 
 export function distance(a, b) {
   return Math.sqrt(
     Math.pow(a.x - b.x, 2) +
-    Math.pow(a.y - b.y, 2)
+      Math.pow(a.y - b.y, 2)
   );
 }
 
 export function mean(values) {
-  if (!values.length) return 0;
+  if (!values.length) {
+    return 0;
+  }
 
   return (
-    values.reduce((sum, value) => sum + value, 0) /
-    values.length
+    values.reduce(
+      (sum, value) =>
+        sum + value,
+      0
+    ) / values.length
   );
 }
 
-export function standardDeviation(values) {
-  if (values.length < 2) return 0;
+export function standardDeviation(
+  values
+) {
+  if (values.length < 2) {
+    return 0;
+  }
 
-  const average = mean(values);
+  const average =
+    mean(values);
 
   const variance =
-    values.reduce(
-      (sum, value) =>
-        sum + Math.pow(value - average, 2),
-      0
-    ) / values.length;
+    mean(
+      values.map(
+        (value) =>
+          Math.pow(
+            value - average,
+            2
+          )
+      )
+    );
 
-  return Math.sqrt(variance);
+  return Math.sqrt(
+    variance
+  );
 }
 
-export function accuracyFromTargetDistance(
+function scoreFromDistance(
   averageDistance,
   targetRadius
 ) {
-  const maximumUsefulDistance =
-    targetRadius * 1.5;
+  const usefulRange =
+    targetRadius * 1.8;
 
   return clamp(
     Math.round(
       (1 -
         averageDistance /
-          maximumUsefulDistance) *
+          usefulRange) *
         100
     ),
     0,
@@ -52,37 +71,47 @@ export function accuracyFromTargetDistance(
   );
 }
 
-export function calculateStability(
-  positions
+function scoreStability(
+  holdPositions
 ) {
-  if (positions.length < 3) {
-    return 0;
+  if (
+    holdPositions.length < 3
+  ) {
+    return 70;
   }
 
-  const xValues = positions.map(
-    (point) => point.x
-  );
+  const center = {
+    x: mean(
+      holdPositions.map(
+        (point) =>
+          point.x
+      )
+    ),
 
-  const yValues = positions.map(
-    (point) => point.y
-  );
+    y: mean(
+      holdPositions.map(
+        (point) =>
+          point.y
+      )
+    ),
+  };
 
-  const xJitter =
-    standardDeviation(xValues);
+  const deviations =
+    holdPositions.map(
+      (point) =>
+        distance(
+          point,
+          center
+        )
+    );
 
-  const yJitter =
-    standardDeviation(yValues);
-
-  const totalJitter = Math.sqrt(
-    xJitter * xJitter +
-      yJitter * yJitter
-  );
+  const jitter =
+    mean(deviations);
 
   return clamp(
     Math.round(
       (1 -
-        totalJitter /
-          0.035) *
+        jitter / 0.035) *
         100
     ),
     0,
@@ -90,70 +119,73 @@ export function calculateStability(
   );
 }
 
-export function calculateControl({
+function scoreControl({
   start,
   end,
+  directDistance,
   pathLength,
-  targetX,
-  lateralSamples,
 }) {
-  if (!start || !end || !pathLength) {
+  if (
+    !start ||
+    !end ||
+    directDistance < 0.001
+  ) {
     return 0;
   }
 
-  const verticalProgress = Math.max(
+  const straightness =
+    clamp(
+      directDistance /
+        Math.max(
+          pathLength,
+          directDistance
+        ),
+      0,
+      1
+    );
+
+  const completionProgress =
+    clamp(
+      distance(
+        start,
+        end
+      ) /
+        directDistance,
+      0,
+      1
+    );
+
+  return clamp(
+    Math.round(
+      (straightness * 0.65 +
+        completionProgress *
+          0.35) *
+        100
+    ),
     0,
-    start.y - end.y
-  );
-
-  const straightness = clamp(
-    verticalProgress /
-      pathLength,
-    0,
-    1
-  );
-
-  const averageLateralError =
-    lateralSamples.length
-      ? mean(lateralSamples)
-      : Math.abs(end.x - targetX);
-
-  const lateralControl = clamp(
-    1 -
-      averageLateralError /
-        0.15,
-    0,
-    1
-  );
-
-  return Math.round(
-    (straightness * 0.65 +
-      lateralControl * 0.35) *
-      100
+    100
   );
 }
 
-export function calculateSpeed(
-  seconds
-) {
+function scoreSpeed(seconds) {
   /*
-   * Speed is NOT part of accuracy.
-   * It only affects the final task score.
+   * Speed contributes only a small
+   * amount to the final score.
    *
-   * Ideal movement window:
-   * 1.5s - 3.0s
+   * The objective is controlled
+   * movement, not rushing.
    */
   if (
-    seconds >= 1.5 &&
-    seconds <= 3.0
+    seconds >= 1.2 &&
+    seconds <= 3.5
   ) {
     return 100;
   }
 
-  if (seconds < 1.5) {
+  if (seconds < 1.2) {
     return clamp(
       Math.round(
-        (seconds / 1.5) *
+        (seconds / 1.2) *
           100
       ),
       0,
@@ -164,8 +196,8 @@ export function calculateSpeed(
   return clamp(
     Math.round(
       100 -
-        ((seconds - 3.0) /
-          3.0) *
+        ((seconds - 3.5) /
+          3.5) *
           100
     ),
     0,
@@ -178,68 +210,77 @@ export function calculateTaskMetrics({
   holdPositions,
   start,
   end,
+  directDistance,
   pathLength,
-  targetX,
-  lateralSamples,
   duration,
   errors,
   targetRadius,
 }) {
   const averageDistance =
     targetDistances.length
-      ? mean(targetDistances)
-      : targetRadius * 2;
+      ? mean(
+          targetDistances
+        )
+      : targetRadius * 1.8;
 
   const precision =
-    accuracyFromTargetDistance(
+    scoreFromDistance(
       averageDistance,
       targetRadius
     );
 
   const stability =
-    calculateStability(
+    scoreStability(
       holdPositions
     );
 
   const control =
-    calculateControl({
+    scoreControl({
       start,
       end,
+      directDistance,
       pathLength,
-      targetX,
-      lateralSamples,
     });
 
   const speed =
-    calculateSpeed(duration);
+    scoreSpeed(
+      duration
+    );
 
   /*
-   * Accuracy intentionally excludes
-   * speed and errors.
-   *
-   * This answers:
-   * "How accurately was the movement
+   * ACCURACY answers:
+   * "How well was the movement
    * performed?"
+   *
+   * It does not directly depend
+   * on speed or error count.
    */
-  const accuracy = Math.round(
-    precision * 0.60 +
-      stability * 0.25 +
-      control * 0.15
+  const accuracy = clamp(
+    Math.round(
+      precision * 0.65 +
+        stability * 0.20 +
+        control * 0.15
+    ),
+    0,
+    100
   );
 
   /*
-   * Final score combines movement
-   * quality + speed, then applies
-   * a small error penalty.
+   * FINAL SCORE:
+   * movement precision
+   * + stability
+   * + control
+   * + a small speed component
+   * - error penalty
    */
   const rawScore =
-    precision * 0.40 +
+    precision * 0.45 +
     stability * 0.25 +
     control * 0.20 +
-    speed * 0.15;
+    speed * 0.10;
 
   const errorPenalty =
-    errors * 5;
+    errors * 3;
 
   const score = clamp(
     Math.round(
@@ -260,7 +301,9 @@ export function calculateTaskMetrics({
     score,
     averageTargetDistance:
       Number(
-        averageDistance.toFixed(4)
+        averageDistance.toFixed(
+          4
+        )
       ),
   };
 }
@@ -268,18 +311,7 @@ export function calculateTaskMetrics({
 export function formatDuration(
   seconds
 ) {
-  return `${seconds.toFixed(1)}s`;
-}
-
-export function accuracyFromDistance(
-  distanceValue,
-  maxDistance = 0.30
-) {
-  return clamp(
-    Math.round(
-      (1 - distanceValue / maxDistance) * 100
-    ),
-    0,
-    100
-  );
+  return `${seconds.toFixed(
+    1
+  )}s`;
 }
