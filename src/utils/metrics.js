@@ -270,3 +270,16 @@ export function formatDuration(
 ) {
   return `${seconds.toFixed(1)}s`;
 }
+
+export function accuracyFromDistance(
+  distanceValue,
+  maxDistance = 0.30
+) {
+  return clamp(
+    Math.round(
+      (1 - distanceValue / maxDistance) * 100
+    ),
+    0,
+    100
+  );
+}
