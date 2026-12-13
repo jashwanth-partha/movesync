@@ -4582,173 +4582,30 @@ function App() {
 
 
 
+        
         if (game.target) {
+          // Only deliberate player-controlled movement can collect a star.
+          const dragged =
+            pointerDrag.current?.target ||
+            handDrag.current?.target;
 
+          const now = performance.now();
 
+          if (dragged && now >= game.nextCollectAt) {
+            const dx = dragged.position.x - game.target.position.x;
+            const dz = dragged.position.z - game.target.position.z;
 
+            if (Math.hypot(dx, dz) < 0.82) {
+              game.score += 1;
+              game.nextCollectAt = now + 550;
 
+              setGameScore(game.score);
+              setMessage("Star collected! " + game.score + " stars so far.");
 
-
-
-          let collected = false;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          for (const object of objects) {
-
-
-
-
-
-
-
-            const dx = object.position.x - game.target.position.x;
-
-
-
-
-
-
-
-            const dz = object.position.z - game.target.position.z;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            if (Math.hypot(dx, dz) < 0.72) {
-
-
-
-
-
-
-
-              collected = true;
-
-
-
-
-
-
-
-              break;
-
-
-
-
-
-
-
+              spawnStarTarget();
             }
-
-
-
-
-
-
-
           }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          if (collected) {
-
-
-
-
-
-
-
-            game.score += 1;
-
-
-
-
-
-
-
-            setGameScore(game.score);
-
-
-
-
-
-
-
-            setMessage("Star collected! " + game.score + " stars so far.");
-
-
-
-
-
-
-
-            spawnStarTarget();
-
-
-
-
-
-
-
-          }
-
-
-
-
-
-
-
         }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
         if (game.seconds <= 0) {
 
@@ -8503,6 +8360,7 @@ function App() {
 
 
     game.score = 0;
+    game.nextCollectAt = 0;
 
 
 
