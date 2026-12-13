@@ -1,56 +1,377 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
 import {
   FilesetResolver,
-  PoseLandmarker,
+  HandLandmarker,
 } from "@mediapipe/tasks-vision";
 
-import { ACTIVE_CHALLENGES } from "../../data/challenges";
 import {
-  accuracyFromDistance,
-  calculateTaskScore,
+  TRAINING_CHALLENGES,
+} from "../../data/challenges";
+
+import {
+  calculateTaskMetrics,
   clamp,
   distance,
   formatDuration,
+  mean,
 } from "../../utils/metrics";
 
 const WASM_URL =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm";
 
 const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 
-const HOLD_MS = 850;
-const TARGET_RADIUS = 0.13;
+const CALIBRATION_MS = 1200;
 
-export default function TrainingSession({ onComplete, onExit }) {
-  const challenge = ACTIVE_CHALLENGES[0];
+const HOLD_MS = 650;
 
-  const [cameraState, setCameraState] = useState("idle");
-  const [status, setStatus] = useState(
-    "Enable the camera to begin."
+const TARGET_RADIUS = 0.115;
+
+const FRAME_INTERVAL = 50;
+
+const MIN_MOVE = 0.10;
+
+const MAX_CALIBRATION_RANGE =
+  0.075;
+
+const SMOOTH_ALPHA = 0.32;
+
+function getHandCenter(hand) {
+  const indexes = [
+    0,
+    5,
+    9,
+    13,
+    17,
+  ];
+
+  const points =
+    indexes
+      .map(
+        (index) =>
+          hand?.[index]
+      )
+      .filter(Boolean);
+
+  if (!points.length) {
+    return null;
+  }
+
+  return {
+    x: mean(
+      points.map(
+        (point) =>
+          point.x
+      )
+    ),
+
+    y: mean(
+      points.map(
+        (point) =>
+          point.y
+      )
+    ),
+  };
+}
+
+function getWrist(hand) {
+  if (
+    !hand ||
+    !hand[0]
+  ) {
+    return null;
+  }
+
+  return {
+    x: hand[0].x,
+    y: hand[0].y,
+  };
+}
+
+function handednessName(
+  result,
+  index
+) {
+  return (
+    result
+      ?.handednesses?.[
+        index
+      ]?.[0]
+      ?.categoryName
+      ?.toLowerCase() ||
+    ""
   );
-  const [movementState, setMovementState] = useState("waiting");
-  const [accuracy, setAccuracy] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
-  const [errors, setErrors] = useState(0);
-  const [holdProgress, setHoldProgress] = useState(0);
+}
 
-  const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const targetRef = useRef(null);
+function selectSingleHand(
+  result,
+  preferred
+) {
+  const hands =
+    result?.landmarks ||
+    [];
 
-  const streamRef = useRef(null);
-  const poseRef = useRef(null);
-  const frameRef = useRef(null);
+  if (!hands.length) {
+    return null;
+  }
 
-  const lastVideoTimeRef = useRef(-1);
-  const startTimeRef = useRef(0);
-  const holdStartRef = useRef(0);
-  const errorCountRef = useRef(0);
-  const lastErrorRef = useRef(0);
+  /*
+   * With exactly one visible
+   * hand we deliberately use it.
+   *
+   * This prevents webcam mirror /
+   * handedness conventions from
+   * making single-hand challenges
+   * fail unnecessarily.
+   */
+  if (hands.length === 1) {
+    return {
+      landmarks: hands[0],
+      index: 0,
+    };
+  }
 
-  const accuracySamplesRef = useRef([]);
-  const finishingRef = useRef(false);
+  const preferredIndex =
+    result.handednesses?.findIndex(
+      (categories) =>
+        categories?.[0]
+          ?.categoryName
+          ?.toLowerCase() ===
+        preferred
+    );
+
+  if (
+    preferredIndex != null &&
+    preferredIndex >= 0
+  ) {
+    return {
+      landmarks:
+        hands[
+          preferredIndex
+        ],
+      index:
+        preferredIndex,
+    };
+  }
+
+  /*
+   * Fallback: choose the largest
+   * visible hand.
+   */
+  let bestIndex = 0;
+  let bestSize = -1;
+
+  hands.forEach(
+    (hand, index) => {
+      const wrist =
+        getWrist(hand);
+
+      const middle =
+        hand[9];
+
+      if (!wrist || !middle) {
+        return;
+      }
+
+      const size =
+        distance(
+          wrist,
+          middle
+        );
+
+      if (
+        size > bestSize
+      ) {
+        bestSize = size;
+        bestIndex =
+          index;
+      }
+    }
+  );
+
+  return {
+    landmarks:
+      hands[bestIndex],
+    index: bestIndex,
+  };
+}
+
+function sortTwoHands(
+  result
+) {
+  const hands =
+    result?.landmarks ||
+    [];
+
+  if (
+    hands.length < 2
+  ) {
+    return [];
+  }
+
+  return hands
+    .slice(0, 2)
+    .sort(
+      (a, b) =>
+        getWrist(a).x -
+        getWrist(b).x
+    );
+}
+
+export default function TrainingSession({
+  onComplete,
+  onExit,
+}) {
+  const [taskIndex, setTaskIndex] =
+    useState(0);
+
+  const [phase, setPhase] =
+    useState("waiting");
+
+  const [cameraState, setCameraState] =
+    useState("idle");
+
+  const [status, setStatus] =
+    useState(
+      "Enable the camera to begin."
+    );
+
+  const [handCount, setHandCount] =
+    useState(0);
+
+  const [accuracy, setAccuracy] =
+    useState(0);
+
+  const [precision, setPrecision] =
+    useState(0);
+
+  const [stability, setStability] =
+    useState(0);
+
+  const [control, setControl] =
+    useState(0);
+
+  const [speed, setSpeed] =
+    useState(0);
+
+  const [score, setScore] =
+    useState(0);
+
+  const [elapsed, setElapsed] =
+    useState(0);
+
+  const [errors, setErrors] =
+    useState(0);
+
+  const [holdProgress, setHoldProgress] =
+    useState(0);
+
+  const [targets, setTargets] =
+    useState([]);
+
+  const [debugError, setDebugError] =
+    useState("");
+
+  const videoRef =
+    useRef(null);
+
+  const canvasRef =
+    useRef(null);
+
+  const streamRef =
+    useRef(null);
+
+  const landmarkerRef =
+    useRef(null);
+
+  const animationRef =
+    useRef(null);
+
+  const timerRef =
+    useRef(null);
+
+  const taskIndexRef =
+    useRef(0);
+
+  const phaseRef =
+    useRef("waiting");
+
+  const targetRef =
+    useRef([]);
+
+  const calibrationSamplesRef =
+    useRef([]);
+
+  const calibrationStartRef =
+    useRef(0);
+
+  const startPointsRef =
+    useRef([]);
+
+  const lastPointRef =
+    useRef(null);
+
+  const smoothPointRef =
+    useRef(null);
+
+  const pathLengthRef =
+    useRef(0);
+
+  const directDistanceRef =
+    useRef(0);
+
+  const holdStartRef =
+    useRef(0);
+
+  const movementStartRef =
+    useRef(0);
+
+  const taskStartRef =
+    useRef(0);
+
+  const lastDetectionRef =
+    useRef(0);
+
+  const lastVideoTimeRef =
+    useRef(-1);
+
+  const targetDistancesRef =
+    useRef([]);
+
+  const holdPositionsRef =
+    useRef([]);
+
+  const errorsRef =
+    useRef(0);
+
+  const holdAttemptRef =
+    useRef(false);
+
+  const errorCooldownRef =
+    useRef(0);
+
+  const finishingRef =
+    useRef(false);
+
+  const sessionStartedRef =
+    useRef(0);
+
+  const sessionResultsRef =
+    useRef([]);
+
+  const targetReachedRef =
+    useRef(false);
+
+  const currentTask =
+    TRAINING_CHALLENGES[
+      taskIndex
+    ];
 
   useEffect(() => {
     return () => {
@@ -58,800 +379,2094 @@ export default function TrainingSession({ onComplete, onExit }) {
     };
   }, []);
 
+  const currentPhase =
+    (value) => {
+      phaseRef.current =
+        value;
+
+      setPhase(value);
+    };
+
   const stopEverything = () => {
-    if (frameRef.current) {
-      cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
+    if (
+      animationRef.current
+    ) {
+      cancelAnimationFrame(
+        animationRef.current
+      );
+
+      animationRef.current =
+        null;
     }
 
-    if (streamRef.current) {
+    if (
+      timerRef.current
+    ) {
+      clearInterval(
+        timerRef.current
+      );
+
+      timerRef.current =
+        null;
+    }
+
+    if (
+      streamRef.current
+    ) {
       streamRef.current
         .getTracks()
-        .forEach((track) => track.stop());
+        .forEach(
+          (track) =>
+            track.stop()
+        );
 
-      streamRef.current = null;
+      streamRef.current =
+        null;
     }
 
-    if (poseRef.current) {
-      poseRef.current.close();
-      poseRef.current = null;
-    }
-
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-  };
-
-  const drawPose = (landmarks, canvas, ctx) => {
-    ctx.clearRect(
-      0,
-      0,
-      canvas.width,
-      canvas.height
-    );
-
-    if (!landmarks) {
-      return;
-    }
-
-    const points = landmarks.map((landmark) => ({
-      x: landmark.x * canvas.width,
-      y: landmark.y * canvas.height,
-    }));
-
-    const connections = [
-      [11, 12],
-      [11, 13],
-      [13, 15],
-      [12, 14],
-      [14, 16],
-      [11, 23],
-      [12, 24],
-      [23, 24],
-      [15, 17],
-      [15, 19],
-      [15, 21],
-      [16, 18],
-      [16, 20],
-      [16, 22],
-    ];
-
-    ctx.lineWidth = 3;
-    ctx.strokeStyle =
-      movementStateRef.current === "success"
-        ? "rgba(115, 255, 157, 0.95)"
-        : "rgba(255, 255, 255, 0.8)";
-
-    connections.forEach(([a, b]) => {
-      if (!points[a] || !points[b]) {
-        return;
+    if (
+      landmarkerRef.current
+    ) {
+      try {
+        landmarkerRef.current.close();
+      } catch {
+        // cleanup
       }
 
-      ctx.beginPath();
-      ctx.moveTo(points[a].x, points[a].y);
-      ctx.lineTo(points[b].x, points[b].y);
-      ctx.stroke();
-    });
-
-    ctx.fillStyle =
-      movementStateRef.current === "success"
-        ? "#73ff9d"
-        : "#ffffff";
-
-    points.forEach((point) => {
-      ctx.beginPath();
-      ctx.arc(
-        point.x,
-        point.y,
-        4,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-    });
-  };
-
-  const movementStateRef = useRef("waiting");
-
-  const setMovement = (value) => {
-    movementStateRef.current = value;
-    setMovementState(value);
-  };
-
-  const updateTarget = (shoulder) => {
-    if (!targetRef.current || !shoulder) {
-      return;
-    }
-
-    const targetX = clamp(
-      shoulder.x,
-      0.18,
-      0.82
-    );
-
-    const targetY = clamp(
-      shoulder.y - 0.23,
-      0.12,
-      0.55
-    );
-
-    targetRef.current.style.left =
-      `${(1 - targetX) * 100}%`;
-
-    targetRef.current.style.top =
-      `${targetY * 100}%`;
-
-    return {
-      x: targetX,
-      y: targetY,
-    };
-  };
-
-  const finishTask = () => {
-    if (finishingRef.current) {
-      return;
-    }
-
-    finishingRef.current = true;
-
-    const duration = Math.max(
-      0.1,
-      (performance.now() -
-        startTimeRef.current) /
-        1000
-    );
-
-    const samples =
-      accuracySamplesRef.current;
-
-    const finalAccuracy =
-      samples.length > 0
-        ? Math.round(
-            samples.reduce(
-              (sum, value) => sum + value,
-              0
-            ) / samples.length
-          )
-        : accuracy;
-
-    const finalErrors = errorCountRef.current;
-
-    const score = calculateTaskScore({
-      accuracy: finalAccuracy,
-      duration,
-      errors: finalErrors,
-    });
-
-    const result = {
-      taskId: challenge.id,
-      taskName: challenge.name,
-      hand: challenge.hand,
-      duration: Number(duration.toFixed(1)),
-      accuracy: finalAccuracy,
-      errors: finalErrors,
-      attempts: finalErrors + 1,
-      score,
-      completed: true,
-      timestamp: new Date().toISOString(),
-    };
-
-    stopEverything();
-
-    onComplete({
-      sessionId: Date.now(),
-      date: new Date().toISOString(),
-      duration,
-      overallScore: score,
-      averageAccuracy: finalAccuracy,
-      averageTime: duration,
-      totalErrors: finalErrors,
-      tasks: [result],
-    });
-  };
-
-  const processFrame = () => {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    const pose = poseRef.current;
-
-    if (
-      !video ||
-      !canvas ||
-      !pose ||
-      video.readyState < 2
-    ) {
-      frameRef.current =
-        requestAnimationFrame(processFrame);
-
-      return;
+      landmarkerRef.current =
+        null;
     }
 
     if (
-      video.currentTime !==
-      lastVideoTimeRef.current
+      videoRef.current
     ) {
+      videoRef.current.srcObject =
+        null;
+    }
+  };
+
+  const resetTaskRefs =
+    (index) => {
+      taskIndexRef.current =
+        index;
+
+      calibrationSamplesRef.current =
+        [];
+
+      calibrationStartRef.current =
+        0;
+
+      startPointsRef.current =
+        [];
+
+      lastPointRef.current =
+        null;
+
+      smoothPointRef.current =
+        null;
+
+      pathLengthRef.current =
+        0;
+
+      directDistanceRef.current =
+        0;
+
+      holdStartRef.current =
+        0;
+
+      movementStartRef.current =
+        0;
+
+      taskStartRef.current =
+        0;
+
       lastVideoTimeRef.current =
-        video.currentTime;
+        -1;
 
-      const result = pose.detectForVideo(
-        video,
-        performance.now()
+      targetDistancesRef.current =
+        [];
+
+      holdPositionsRef.current =
+        [];
+
+      errorsRef.current =
+        0;
+
+      holdAttemptRef.current =
+        false;
+
+      errorCooldownRef.current =
+        0;
+
+      finishingRef.current =
+        false;
+
+      targetReachedRef.current =
+        false;
+
+      targetRef.current =
+        [];
+
+      setTargets([]);
+      setAccuracy(0);
+      setPrecision(0);
+      setStability(0);
+      setControl(0);
+      setSpeed(0);
+      setScore(0);
+      setElapsed(0);
+      setErrors(0);
+      setHoldProgress(0);
+
+      currentPhase(
+        "waiting"
       );
+    };
 
-      const ctx = canvas.getContext("2d");
+  const createTargets =
+    (points, task) => {
+      if (
+        task.type ===
+          "raise" ||
+        task.type ===
+          "target-right" ||
+        task.type ===
+          "target-left"
+      ) {
+        const start =
+          points[0];
 
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+        let target;
 
-      const landmarks =
-        result.landmarks?.[0];
+        if (
+          task.type ===
+          "raise"
+        ) {
+          target = {
+            x: clamp(
+              start.x,
+              0.15,
+              0.85
+            ),
 
-      drawPose(
-        landmarks,
-        canvas,
-        ctx
-      );
+            y: clamp(
+              start.y -
+                0.20,
+              0.12,
+              0.72
+            ),
+          };
+        }
 
-      if (!landmarks) {
-        setMovement("waiting");
-        setStatus(
-          "Step fully into the camera frame."
-        );
-        setAccuracy(0);
-        setHoldProgress(0);
+        if (
+          task.type ===
+          "target-right"
+        ) {
+          target = {
+            x: clamp(
+              start.x +
+                0.24,
+              0.12,
+              0.88
+            ),
 
-        frameRef.current =
-          requestAnimationFrame(processFrame);
+            y: clamp(
+              start.y,
+              0.18,
+              0.80
+            ),
+          };
+        }
+
+        if (
+          task.type ===
+          "target-left"
+        ) {
+          target = {
+            x: clamp(
+              start.x -
+                0.24,
+              0.12,
+              0.88
+            ),
+
+            y: clamp(
+              start.y,
+              0.18,
+              0.80
+            ),
+          };
+        }
+
+        targetRef.current =
+          [target];
+
+        setTargets([
+          target,
+        ]);
 
         return;
       }
-
-      const shoulder =
-        landmarks[12];
-
-      const wrist =
-        landmarks[16];
-
-      const oppositeWrist =
-        landmarks[15];
 
       if (
-        !shoulder ||
-        !wrist ||
-        shoulder.visibility < 0.5 ||
-        wrist.visibility < 0.5
+        task.type ===
+        "both-raise"
       ) {
-        setMovement("waiting");
-        setStatus(
-          "Keep your right shoulder and hand visible."
+        const first =
+          points[0];
+
+        const second =
+          points[1];
+
+        const created = [
+          {
+            x: clamp(
+              first.x,
+              0.10,
+              0.90
+            ),
+
+            y: clamp(
+              first.y -
+                0.20,
+              0.12,
+              0.72
+            ),
+          },
+
+          {
+            x: clamp(
+              second.x,
+              0.10,
+              0.90
+            ),
+
+            y: clamp(
+              second.y -
+                0.20,
+              0.12,
+              0.72
+            ),
+          },
+        ];
+
+        targetRef.current =
+          created;
+
+        setTargets(
+          created
         );
-        setAccuracy(0);
-        setHoldProgress(0);
-
-        frameRef.current =
-          requestAnimationFrame(processFrame);
-
-        return;
       }
+    };
 
-      const target =
-        updateTarget(shoulder);
-
-      if (!target) {
-        frameRef.current =
-          requestAnimationFrame(processFrame);
-
-        return;
-      }
-
-      const wristDistance =
-        distance(wrist, target);
-
-      const currentAccuracy =
-        accuracyFromDistance(
-          wristDistance
-        );
-
-      setAccuracy(currentAccuracy);
-
-      const inTarget =
-        wristDistance <=
-          TARGET_RADIUS &&
-        wrist.y <
-          shoulder.y - 0.04;
-
-      const wrongHand =
-        oppositeWrist &&
-        oppositeWrist.visibility > 0.5 &&
-        distance(
-          oppositeWrist,
-          target
-        ) < TARGET_RADIUS;
+  const drawHands =
+    (
+      hands,
+      canvas,
+      ctx
+    ) => {
+      ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
 
       if (
-        wrongHand &&
-        !inTarget &&
-        performance.now() -
-          lastErrorRef.current >
-          1500
+        !hands?.length
       ) {
-        lastErrorRef.current =
-          performance.now();
-
-        errorCountRef.current += 1;
-
-        setErrors(
-          errorCountRef.current
-        );
+        return;
       }
 
-      if (inTarget) {
-        accuracySamplesRef.current.push(
-          currentAccuracy
-        );
+      const connections = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 4],
+        [0, 5],
+        [5, 6],
+        [6, 7],
+        [7, 8],
+        [5, 9],
+        [9, 10],
+        [10, 11],
+        [11, 12],
+        [9, 13],
+        [13, 14],
+        [14, 15],
+        [15, 16],
+        [13, 17],
+        [0, 17],
+        [17, 18],
+        [18, 19],
+        [19, 20],
+      ];
 
-        if (!holdStartRef.current) {
-          holdStartRef.current =
-            performance.now();
+      hands.forEach(
+        (
+          hand,
+          index
+        ) => {
+          const selected =
+            currentPhaseRef.current ===
+              "holding" ||
+            currentPhaseRef.current ===
+              "success";
+
+          const points =
+            hand.map(
+              (landmark) => ({
+                x:
+                  landmark.x *
+                  canvas.width,
+
+                y:
+                  landmark.y *
+                  canvas.height,
+              })
+            );
+
+          ctx.strokeStyle =
+            selected
+              ? "#73ff9d"
+              : index === 0
+              ? "rgba(255,255,255,0.92)"
+              : "rgba(255,255,255,0.58)";
+
+          ctx.lineWidth =
+            selected ? 4 : 3;
+
+          connections.forEach(
+            ([a, b]) => {
+              if (
+                !points[a] ||
+                !points[b]
+              ) {
+                return;
+              }
+
+              ctx.beginPath();
+
+              ctx.moveTo(
+                points[a].x,
+                points[a].y
+              );
+
+              ctx.lineTo(
+                points[b].x,
+                points[b].y
+              );
+
+              ctx.stroke();
+            }
+          );
+
+          ctx.fillStyle =
+            selected
+              ? "#73ff9d"
+              : "#ffffff";
+
+          points.forEach(
+            (point) => {
+              ctx.beginPath();
+
+              ctx.arc(
+                point.x,
+                point.y,
+                selected
+                  ? 5
+                  : 4,
+                0,
+                Math.PI * 2
+              );
+
+              ctx.fill();
+            }
+          );
         }
-
-        const held =
-          performance.now() -
-          holdStartRef.current;
-
-        const progress = clamp(
-          (held / HOLD_MS) * 100,
-          0,
-          100
-        );
-
-        setHoldProgress(progress);
-        setMovement("holding");
-
-        setStatus(
-          progress >= 100
-            ? "Great movement!"
-            : "Hold steady..."
-        );
-
-        if (held >= HOLD_MS) {
-          setMovement("success");
-          setStatus(
-            "Challenge complete ✓"
-          );
-
-          window.setTimeout(
-            finishTask,
-            350
-          );
-        }
-      } else {
-        holdStartRef.current = 0;
-        setHoldProgress(0);
-        setMovement("waiting");
-
-        if (currentAccuracy >= 65) {
-          setStatus(
-            "Almost there — move your hand into the target."
-          );
-        } else {
-          setStatus(
-            "Raise your RIGHT hand into the target."
-          );
-        }
-      }
-    }
-
-    frameRef.current =
-      requestAnimationFrame(
-        processFrame
       );
-  };
+    };
 
-  const startCamera = async () => {
-    try {
-      setCameraState("loading");
+  /*
+   * Separate ref because the animation
+   * loop must NEVER depend on React
+   * state that may be one render behind.
+   */
+  const currentPhaseRef =
+    useRef("waiting");
+
+  const setCurrentPhase =
+    (value) => {
+      currentPhaseRef.current =
+        value;
+
+      phaseRef.current =
+        value;
+
+      setPhase(value);
+    };
+
+  const finishCurrentTask =
+    () => {
+      if (
+        finishingRef.current
+      ) {
+        return;
+      }
+
+      finishingRef.current =
+        true;
+
+      const duration =
+        Math.max(
+          0.1,
+          (performance.now() -
+            movementStartRef.current) /
+            1000
+        );
+
+      const start =
+        startPointsRef.current[0];
+
+      const end =
+        lastPointRef.current;
+
+      const metrics =
+        calculateTaskMetrics({
+          targetDistances:
+            targetDistancesRef.current,
+
+          holdPositions:
+            holdPositionsRef.current,
+
+          start,
+
+          end,
+
+          directDistance:
+            directDistanceRef.current,
+
+          pathLength:
+            pathLengthRef.current,
+
+          duration,
+
+          errors:
+            errorsRef.current,
+
+          targetRadius:
+            TARGET_RADIUS,
+        });
+
+      setAccuracy(
+        metrics.accuracy
+      );
+
+      setPrecision(
+        metrics.precision
+      );
+
+      setStability(
+        metrics.stability
+      );
+
+      setControl(
+        metrics.control
+      );
+
+      setSpeed(
+        metrics.speed
+      );
+
+      setScore(
+        metrics.score
+      );
+
+      setCurrentPhase(
+        "success"
+      );
+
       setStatus(
-        "Preparing MoveSync..."
+        "Challenge complete ✓"
       );
 
-      const stream =
-        await navigator.mediaDevices.getUserMedia(
-          {
-            video: {
-              facingMode: "user",
-              width: {
-                ideal: 640,
-              },
-              height: {
-                ideal: 480,
-              },
-            },
-            audio: false,
+      const result = {
+        taskId:
+          currentTask.id,
+
+        taskName:
+          currentTask.name,
+
+        hand:
+          currentTask.hand,
+
+        type:
+          currentTask.type,
+
+        duration:
+          Number(
+            duration.toFixed(
+              2
+            )
+          ),
+
+        accuracy:
+          metrics.accuracy,
+
+        precision:
+          metrics.precision,
+
+        stability:
+          metrics.stability,
+
+        control:
+          metrics.control,
+
+        speed:
+          metrics.speed,
+
+        errors:
+          metrics.errors,
+
+        attempts:
+          Math.max(
+            1,
+            metrics.errors +
+              1
+          ),
+
+        score:
+          metrics.score,
+
+        averageTargetDistance:
+          metrics.averageTargetDistance,
+
+        completed:
+          true,
+
+        timestamp:
+          new Date().toISOString(),
+      };
+
+      const nextResults = [
+        ...sessionResultsRef.current,
+        result,
+      ];
+
+      sessionResultsRef.current =
+        nextResults;
+
+      setTimeout(
+        () => {
+          const nextIndex =
+            taskIndexRef.current +
+            1;
+
+          if (
+            nextIndex >=
+            TRAINING_CHALLENGES.length
+          ) {
+            const totalSessionTime =
+              (performance.now() -
+                sessionStartedRef.current) /
+              1000;
+
+            const overallScore =
+              Math.round(
+                mean(
+                  nextResults.map(
+                    (item) =>
+                      item.score
+                  )
+                )
+              );
+
+            const averageAccuracy =
+              Math.round(
+                mean(
+                  nextResults.map(
+                    (item) =>
+                      item.accuracy
+                  )
+                )
+              );
+
+            const averageTime =
+              mean(
+                nextResults.map(
+                  (item) =>
+                    item.duration
+                )
+              );
+
+            const totalErrors =
+              nextResults.reduce(
+                (
+                  sum,
+                  item
+                ) =>
+                  sum +
+                  item.errors,
+                0
+              );
+
+            stopEverything();
+
+            onComplete({
+              sessionId:
+                Date.now(),
+
+              date:
+                new Date().toISOString(),
+
+              duration:
+                totalSessionTime,
+
+              overallScore,
+
+              averageAccuracy,
+
+              averageTime,
+
+              totalErrors,
+
+              tasks:
+                nextResults,
+            });
+
+            return;
           }
+
+          resetTaskRefs(
+            nextIndex
+          );
+
+          setTaskIndex(
+            nextIndex
+          );
+
+          setStatus(
+            TRAINING_CHALLENGES[
+              nextIndex
+            ].instruction
+          );
+        },
+        850
+      );
+    };
+
+  const beginCalibration =
+    (
+      timestamp,
+      points,
+      task
+    ) => {
+      if (
+        !calibrationStartRef.current
+      ) {
+        calibrationStartRef.current =
+          timestamp;
+
+        calibrationSamplesRef.current =
+          [];
+
+        setCurrentPhase(
+          "calibrating"
         );
 
-      streamRef.current = stream;
-
-      const vision =
-        await FilesetResolver.forVisionTasks(
-          WASM_URL
+        setStatus(
+          task.type ===
+            "both-raise"
+            ? "Keep both hands still for calibration..."
+            : "Keep your hand still for calibration..."
         );
+      }
 
-      const pose =
-        await PoseLandmarker.createFromOptions(
-          vision,
-          {
-            baseOptions: {
-              modelAssetPath:
-                MODEL_URL,
-              delegate: "CPU",
+      calibrationSamplesRef.current.push(
+        points
+      );
+
+      const samples =
+        calibrationSamplesRef.current;
+
+      const flat =
+        samples.flat();
+
+      if (
+        samples.length >=
+        12
+      ) {
+        const xs =
+          flat.map(
+            (point) =>
+              point.x
+          );
+
+        const ys =
+          flat.map(
+            (point) =>
+              point.y
+          );
+
+        const range =
+          Math.max(
+            Math.max(
+              ...xs
+            ) -
+              Math.min(
+                ...xs
+              ),
+
+            Math.max(
+              ...ys
+            ) -
+              Math.min(
+                ...ys
+              )
+          );
+
+        if (
+          range >
+          MAX_CALIBRATION_RANGE
+        ) {
+          calibrationSamplesRef.current =
+            [];
+
+          calibrationStartRef.current =
+            timestamp;
+
+          setStatus(
+            "Too much movement. Keep your hand still..."
+          );
+
+          return;
+        }
+      }
+
+      const stableTime =
+        timestamp -
+        calibrationStartRef.current;
+
+      if (
+        stableTime >=
+          CALIBRATION_MS &&
+        samples.length >=
+          20
+      ) {
+        const count =
+          points.length;
+
+        const starts =
+          Array.from(
+            {
+              length:
+                count,
             },
-            runningMode: "VIDEO",
-            numPoses: 1,
-            minPoseDetectionConfidence:
-              0.5,
-            minPosePresenceConfidence:
-              0.5,
-            minTrackingConfidence:
-              0.5,
-          }
+            (_, pointIndex) =>
+              ({
+                x: mean(
+                  samples.map(
+                    (sample) =>
+                      sample[
+                        pointIndex
+                      ]?.x ??
+                      0
+                  )
+                ),
+
+                y: mean(
+                  samples.map(
+                    (sample) =>
+                      sample[
+                        pointIndex
+                      ]?.y ??
+                      0
+                  )
+                ),
+              })
+          );
+
+        startPointsRef.current =
+          starts;
+
+        lastPointRef.current =
+          starts[0];
+
+        createTargets(
+          starts,
+          task
         );
 
-      poseRef.current = pose;
+        if (
+          task.type ===
+          "both-raise"
+        ) {
+          directDistanceRef.current =
+            distance(
+              starts[0],
+              targetRef.current[0]
+            ) +
+            distance(
+              starts[1],
+              targetRef.current[1]
+            );
+        } else {
+          directDistanceRef.current =
+            distance(
+              starts[0],
+              targetRef.current[0]
+            );
+        }
 
+        pathLengthRef.current =
+          0;
+
+        targetDistancesRef.current =
+          [];
+
+        holdPositionsRef.current =
+          [];
+
+        errorsRef.current =
+          0;
+
+        holdAttemptRef.current =
+          false;
+
+        errorCooldownRef.current =
+          0;
+
+        movementStartRef.current =
+          timestamp;
+
+        taskStartRef.current =
+          timestamp;
+
+        setErrors(0);
+        setElapsed(0);
+
+        setCurrentPhase(
+          "moving"
+        );
+
+        setStatus(
+          task.instruction
+        );
+      }
+    };
+
+  const processFrame =
+    (timestamp) => {
       const video =
         videoRef.current;
 
-      video.srcObject =
-        stream;
+      const canvas =
+        canvasRef.current;
 
-      await video.play();
+      const landmarker =
+        landmarkerRef.current;
 
-      startTimeRef.current =
-        performance.now();
+      if (
+        !video ||
+        !canvas ||
+        !landmarker ||
+        video.readyState < 2
+      ) {
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
 
-      holdStartRef.current = 0;
-      lastVideoTimeRef.current = -1;
-      errorCountRef.current = 0;
-      lastErrorRef.current = 0;
-      accuracySamplesRef.current = [];
-      finishingRef.current = false;
+        return;
+      }
 
-      setErrors(0);
-      setElapsed(0);
-      setAccuracy(0);
-      setHoldProgress(0);
-      setMovement("waiting");
-      setPoseReady(true);
-      setCameraState("ready");
+      if (
+        timestamp -
+          lastDetectionRef.current <
+        FRAME_INTERVAL
+      ) {
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
 
-      setStatus(
-        challenge.instruction
-      );
+        return;
+      }
 
-      const timer =
-        window.setInterval(() => {
+      if (
+        video.currentTime ===
+        lastVideoTimeRef.current
+      ) {
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+
+        return;
+      }
+
+      lastDetectionRef.current =
+        timestamp;
+
+      lastVideoTimeRef.current =
+        video.currentTime;
+
+      const task =
+        TRAINING_CHALLENGES[
+          taskIndexRef.current
+        ];
+
+      try {
+        const result =
+          landmarker.detectForVideo(
+            video,
+            timestamp
+          );
+
+        const hands =
+          result.landmarks ||
+          [];
+
+        setHandCount(
+          hands.length
+        );
+
+        const ctx =
+          canvas.getContext(
+            "2d"
+          );
+
+        canvas.width =
+          video.videoWidth ||
+          640;
+
+        canvas.height =
+          video.videoHeight ||
+          480;
+
+        drawHands(
+          hands,
+          canvas,
+          ctx
+        );
+
+        let workingPoints =
+          [];
+
+        if (
+          task.type ===
+          "both-raise"
+        ) {
+          const sorted =
+            sortTwoHands(
+              result
+            );
+
           if (
-            startTimeRef.current &&
-            !finishingRef.current
+            sorted.length >= 2
           ) {
-            setElapsed(
-              (performance.now() -
-                startTimeRef.current) /
-                1000
+            workingPoints =
+              sorted
+                .map(
+                  getWrist
+                )
+                .filter(Boolean);
+          }
+        } else {
+          const selected =
+            selectSingleHand(
+              result,
+              task.hand
+            );
+
+          if (
+            selected
+          ) {
+            const point =
+              getHandCenter(
+                selected.landmarks
+              );
+
+            if (point) {
+              workingPoints =
+                [point];
+            }
+          }
+        }
+
+        if (
+          !workingPoints.length ||
+          workingPoints.length <
+            (
+              task.type ===
+              "both-raise"
+                ? 2
+                : 1
+            )
+        ) {
+          setStatus(
+            task.type ===
+              "both-raise"
+              ? "Show BOTH hands clearly to the camera."
+              : `Show your ${task.hand.toUpperCase()} hand clearly to the camera.`
+          );
+
+          setAccuracy(0);
+          setHoldProgress(0);
+
+          holdStartRef.current =
+            0;
+
+          animationRef.current =
+            requestAnimationFrame(
+              processFrame
+            );
+
+          return;
+        }
+
+        /*
+         * Smooth the first hand.
+         * For two-hand tasks each point
+         * is already stable enough at the
+         * wrist level.
+         */
+        if (
+          workingPoints.length ===
+          1
+        ) {
+          const previous =
+            smoothPointRef.current;
+
+          const point =
+            previous
+              ? {
+                  x:
+                    previous.x +
+                    (workingPoints[0].x -
+                      previous.x) *
+                      SMOOTH_ALPHA,
+
+                  y:
+                    previous.y +
+                    (workingPoints[0].y -
+                      previous.y) *
+                      SMOOTH_ALPHA,
+                }
+              : {
+                  ...workingPoints[0],
+                };
+
+          smoothPointRef.current =
+            point;
+
+          workingPoints =
+            [point];
+        }
+
+        if (
+          phaseRef.current ===
+          "waiting"
+        ) {
+          beginCalibration(
+            timestamp,
+            workingPoints,
+            task
+          );
+
+          animationRef.current =
+            requestAnimationFrame(
+              processFrame
+            );
+
+          return;
+        }
+
+        if (
+          phaseRef.current ===
+          "calibrating"
+        ) {
+          beginCalibration(
+            timestamp,
+            workingPoints,
+            task
+          );
+
+          animationRef.current =
+            requestAnimationFrame(
+              processFrame
+            );
+
+          return;
+        }
+
+        if (
+          phaseRef.current ===
+          "success"
+        ) {
+          animationRef.current =
+            requestAnimationFrame(
+              processFrame
+            );
+
+          return;
+        }
+
+        const targetsNow =
+          targetRef.current;
+
+        if (
+          !targetsNow.length
+        ) {
+          animationRef.current =
+            requestAnimationFrame(
+              processFrame
+            );
+
+          return;
+        }
+
+        /*
+         * Movement path.
+         */
+        const point =
+          workingPoints[0];
+
+        if (
+          lastPointRef.current &&
+          workingPoints.length ===
+            1
+        ) {
+          pathLengthRef.current +=
+            distance(
+              lastPointRef.current,
+              point
+            );
+        }
+
+        if (
+          workingPoints.length ===
+          1
+        ) {
+          lastPointRef.current =
+            point;
+        }
+
+        let inTarget = false;
+
+        let minimumDistance =
+          Infinity;
+
+        if (
+          task.type ===
+          "both-raise"
+        ) {
+          const distances =
+            workingPoints.map(
+              (
+                current,
+                index
+              ) =>
+                distance(
+                  current,
+                  targetsNow[
+                    index
+                  ]
+                )
+            );
+
+          minimumDistance =
+            mean(
+              distances
+            );
+
+          const moved =
+            workingPoints.every(
+              (
+                current,
+                index
+              ) =>
+                current.y <
+                  startPointsRef.current[
+                    index
+                  ].y -
+                    MIN_MOVE
+            );
+
+          inTarget =
+            distances.every(
+              (value) =>
+                value <=
+                TARGET_RADIUS
+            ) && moved;
+        } else {
+          minimumDistance =
+            distance(
+              point,
+              targetsNow[0]
+            );
+
+          const movedCorrectly =
+            task.type ===
+            "raise"
+              ? point.y <
+                startPointsRef.current[0]
+                  .y -
+                  MIN_MOVE
+              : true;
+
+          inTarget =
+            minimumDistance <=
+              TARGET_RADIUS &&
+            movedCorrectly;
+        }
+
+        const accuracyNow =
+          clamp(
+            Math.round(
+              (1 -
+                minimumDistance /
+                  (TARGET_RADIUS *
+                    1.8)) *
+                100
+            ),
+            0,
+            100
+          );
+
+        setAccuracy(
+          accuracyNow
+        );
+
+        /*
+         * Start recording close target
+         * precision before the hold.
+         */
+        if (
+          minimumDistance <=
+          TARGET_RADIUS * 1.8
+        ) {
+          if (
+            task.type ===
+            "both-raise"
+          ) {
+            targetDistancesRef.current.push(
+              minimumDistance
+            );
+          } else {
+            targetDistancesRef.current.push(
+              minimumDistance
             );
           }
-        }, 100);
+        }
 
-      video.dataset.timer =
-        String(timer);
+        if (inTarget) {
+          holdAttemptRef.current =
+            true;
 
-      frameRef.current =
+          holdPositionsRef.current.push(
+            {
+              ...point,
+            }
+          );
+
+          if (
+            !holdStartRef.current
+          ) {
+            holdStartRef.current =
+              timestamp;
+
+            setCurrentPhase(
+              "holding"
+            );
+          }
+
+          const held =
+            timestamp -
+            holdStartRef.current;
+
+          const progress =
+            clamp(
+              (held /
+                HOLD_MS) *
+                100,
+              0,
+              100
+            );
+
+          setHoldProgress(
+            progress
+          );
+
+          setStatus(
+            progress >= 100
+              ? "Perfect!"
+              : "Hold steady..."
+          );
+
+          if (
+            held >=
+            HOLD_MS
+          ) {
+            finishCurrentTask();
+          }
+        } else {
+          if (
+            holdAttemptRef.current &&
+            holdStartRef.current &&
+            timestamp -
+              errorCooldownRef.current >
+              1200
+          ) {
+            errorsRef.current +=
+              1;
+
+            setErrors(
+              errorsRef.current
+            );
+
+            errorCooldownRef.current =
+              timestamp;
+
+            holdAttemptRef.current =
+              false;
+          }
+
+          holdStartRef.current =
+            0;
+
+          setHoldProgress(
+            0
+          );
+
+          setCurrentPhase(
+            "moving"
+          );
+
+          if (
+            accuracyNow >=
+            75
+          ) {
+            setStatus(
+              "Almost there — center your hand in the target."
+            );
+          } else {
+            setStatus(
+              task.instruction
+            );
+          }
+        }
+
+        if (
+          movementStartRef.current
+        ) {
+          setElapsed(
+            (timestamp -
+              movementStartRef.current) /
+              1000
+          );
+        }
+      } catch (error) {
+        console.error(
+          "MoveSync tracking error:",
+          error
+        );
+
+        setDebugError(
+          error?.message ||
+            String(error)
+        );
+
+        stopEverything();
+
+        setCameraState(
+          "error"
+        );
+
+        return;
+      }
+
+      animationRef.current =
         requestAnimationFrame(
           processFrame
         );
-    } catch (error) {
-      console.error(error);
+    };
 
-      stopEverything();
+  const startCamera =
+    async () => {
+      try {
+        setCameraState(
+          "loading"
+        );
 
-      setCameraState("error");
+        setDebugError("");
 
-      if (
-        error?.name ===
-        "NotAllowedError"
-      ) {
         setStatus(
-          "Camera permission was blocked. Allow camera access and try again."
+          "Requesting camera access..."
         );
-      } else if (
-        error?.name ===
-        "NotFoundError"
-      ) {
+
+        const stream =
+          await navigator.mediaDevices.getUserMedia(
+            {
+              video: {
+                facingMode:
+                  "user",
+
+                width: {
+                  ideal: 1280,
+                },
+
+                height: {
+                  ideal: 720,
+                },
+
+                frameRate: {
+                  ideal: 30,
+                },
+              },
+
+              audio: false,
+            }
+          );
+
+        streamRef.current =
+          stream;
+
         setStatus(
-          "No camera was found on this device."
+          "Camera connected. Loading hand tracking..."
         );
-      } else {
+
+        const vision =
+          await FilesetResolver.forVisionTasks(
+            WASM_URL
+          );
+
+        const landmarker =
+          await HandLandmarker.createFromOptions(
+            vision,
+            {
+              baseOptions: {
+                modelAssetPath:
+                  MODEL_URL,
+
+                delegate:
+                  "CPU",
+              },
+
+              runningMode:
+                "VIDEO",
+
+              numHands: 2,
+
+              minHandDetectionConfidence:
+                0.55,
+
+              minHandPresenceConfidence:
+                0.55,
+
+              minTrackingConfidence:
+                0.55,
+            }
+          );
+
+        landmarkerRef.current =
+          landmarker;
+
+        const video =
+          videoRef.current;
+
+        video.srcObject =
+          stream;
+
+        await new Promise(
+          (
+            resolve,
+            reject
+          ) => {
+            const timeout =
+              setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      "Camera video did not start."
+                    )
+                  ),
+                8000
+              );
+
+            video.onloadedmetadata =
+              () => {
+                clearTimeout(
+                  timeout
+                );
+
+                resolve();
+              };
+          }
+        );
+
+        await video.play();
+
+        sessionStartedRef.current =
+          performance.now();
+
+        sessionResultsRef.current =
+          [];
+
+        resetTaskRefs(
+          0
+        );
+
+        setTaskIndex(0);
+
+        setCameraState(
+          "ready"
+        );
+
         setStatus(
-          "Camera could not be started. Check your browser permissions."
+          TRAINING_CHALLENGES[0]
+            .instruction
         );
+
+        timerRef.current =
+          window.setInterval(
+            () => {
+              if (
+                movementStartRef.current &&
+                (
+                  phaseRef.current ===
+                    "moving" ||
+                  phaseRef.current ===
+                    "holding"
+                )
+              ) {
+                setElapsed(
+                  (performance.now() -
+                    movementStartRef.current) /
+                    1000
+                );
+              }
+            },
+            100
+          );
+
+        animationRef.current =
+          requestAnimationFrame(
+            processFrame
+          );
+      } catch (error) {
+        console.error(
+          "MoveSync start error:",
+          error
+        );
+
+        stopEverything();
+
+        setCameraState(
+          "error"
+        );
+
+        setDebugError(
+          error?.message ||
+            String(error)
+        );
+
+        if (
+          error?.name ===
+          "NotAllowedError"
+        ) {
+          setStatus(
+            "Camera permission was blocked."
+          );
+        } else {
+          setStatus(
+            "MoveSync could not start hand tracking."
+          );
+        }
       }
-    }
-  };
+    };
 
-  const poseReady =
-    cameraState === "ready";
+  const phaseLabel =
+    phase === "calibrating"
+      ? "CALIBRATING"
+      : phase === "holding"
+      ? "HOLD"
+      : phase === "success"
+      ? "COMPLETE"
+      : "MOVE";
+
+  const progress =
+    (
+      ((taskIndex + 1) /
+        TRAINING_CHALLENGES.length) *
+      100
+    );
 
   return (
-    <main className="training-page">
-      <div className="training-card">
-        <div className="training-header">
-          <div>
-            <p className="eyebrow">
-              Challenge 01
-            </p>
+    <main className="training-shell">
+      <section className="training-camera">
+        <video
+          ref={videoRef}
+          className="training-video"
+          muted
+          playsInline
+        />
 
-            <h1>
-              Right Hand Raise
-            </h1>
-          </div>
+        <canvas
+          ref={canvasRef}
+          className="training-canvas"
+        />
 
-          <button
-            className="back-button"
-            onClick={() => {
-              stopEverything();
-              onExit();
-            }}
-          >
-            Exit
-          </button>
-        </div>
-
-        <div className="challenge-layout">
-          <section className="camera-panel">
-            <video
-              ref={videoRef}
-              className="camera-video"
-              muted
-              playsInline
-            />
-
-            <canvas
-              ref={canvasRef}
-              className="pose-canvas"
-            />
-
-            <div
-              ref={targetRef}
-              className={`movement-target ${
-                movementState === "holding" ||
-                movementState === "success"
-                  ? "active"
-                  : ""
-              }`}
-            >
-              <span></span>
-            </div>
-
-            <div className="camera-badge">
-              <span
-                className={
-                  poseReady
-                    ? "live-dot"
-                    : ""
-                }
-              />
-
-              {poseReady
-                ? "LIVE TRACKING"
-                : "CAMERA"}
-            </div>
-
-            {cameraState === "idle" && (
-              <div className="camera-overlay">
-                <div className="camera-icon">
-                  ◉
-                </div>
-
-                <h2>
-                  Camera check
-                </h2>
-
-                <p>
-                  MoveSync uses your camera
-                  to track hand position.
-                  Processing happens in
-                  the browser.
-                </p>
-
-                <button
-                  className="start-button"
-                  onClick={startCamera}
-                >
-                  Enable Camera
-                </button>
-              </div>
-            )}
-
-            {cameraState === "loading" && (
-              <div className="camera-overlay">
-                <div className="loader"></div>
-
-                <h2>
-                  Preparing MoveSync
-                </h2>
-
-                <p>
-                  Loading movement
-                  tracking...
-                </p>
-              </div>
-            )}
-
-            {cameraState === "error" && (
-              <div className="camera-overlay">
-                <div className="camera-icon">
-                  !
-                </div>
-
-                <h2>
-                  Camera unavailable
-                </h2>
-
-                <p>
-                  {status}
-                </p>
-
-                <button
-                  className="start-button"
-                  onClick={
-                    startCamera
-                  }
-                >
-                  Try Again
-                </button>
-              </div>
-            )}
-          </section>
-
-          <aside className="challenge-panel">
-            <div>
-              <div className="challenge-meta">
-                <span>
-                  Hand Coordination
-                </span>
-
-                <span>
-                  01 / 05
-                </span>
-              </div>
-
-              <div className="progress-bar">
-                <div></div>
-              </div>
-
-              <h2>
-                Raise your RIGHT hand
-                into the target.
-              </h2>
-
-              <p className="challenge-copy">
-                Position yourself so your
-                upper body and both hands
-                are visible. Follow the
-                target and hold the correct
-                position briefly.
-              </p>
-            </div>
-
-            <div>
+        <div className="training-target-layer">
+          {targets.map(
+            (
+              target,
+              index
+            ) => (
               <div
-                className={`result-box ${
-                  movementState ===
-                  "holding"
+                key={`${target.x}-${target.y}-${index}`}
+                className={`training-target ${
+                  phase ===
+                    "holding" ||
+                  phase ===
+                    "success"
                     ? "active"
                     : ""
-                } ${
-                  movementState ===
-                  "success"
-                    ? "success"
-                    : ""
                 }`}
+                style={{
+                  left:
+                    `${target.x * 100}%`,
+
+                  top:
+                    `${target.y * 100}%`,
+                }}
               >
-                <span className="result-label">
-                  STATUS
+                <div />
+                <span>
+                  {index + 1}
                 </span>
-
-                <strong>
-                  {movementState ===
-                    "success"
-                    ? "Complete"
-                    : movementState ===
-                      "holding"
-                    ? "Hold position"
-                    : "Ready"}
-                </strong>
-
-                <p>
-                  {status}
-                </p>
-
-                {movementState ===
-                    "holding" && (
-                  <div className="hold-progress">
-                    <div
-                      style={{
-                        width: `${holdProgress}%`,
-                      }}
-                    />
-                  </div>
-                )}
               </div>
-
-              <div className="metric-grid">
-                <div>
-                  <span>
-                    Accuracy
-                  </span>
-
-                  <strong>
-                    {accuracy}%
-                  </strong>
-                </div>
-
-                <div>
-                  <span>
-                    Time
-                  </span>
-
-                  <strong>
-                    {formatDuration(
-                      elapsed
-                    )}
-                  </strong>
-                </div>
-
-                <div>
-                  <span>
-                    Errors
-                  </span>
-
-                  <strong>
-                    {errors}
-                  </strong>
-                </div>
-
-                <div>
-                  <span>
-                    Tracker
-                  </span>
-
-                  <strong>
-                    {poseReady
-                      ? "ON"
-                      : "OFF"}
-                  </strong>
-                </div>
-              </div>
-
-              {poseReady && (
-                <button
-                  className="stop-button"
-                  onClick={() => {
-                    stopEverything();
-                    setCameraState(
-                      "idle"
-                    );
-                  }}
-                >
-                  Stop Camera
-                </button>
-              )}
-            </div>
-          </aside>
+            )
+          )}
         </div>
-      </div>
+
+        <div className="camera-topbar">
+          <div className="training-brand">
+            <div className="training-brand-mark">
+              M
+            </div>
+
+            <strong>
+              MoveSync
+            </strong>
+          </div>
+
+          <div className="live-pill">
+            <span
+              className={
+                cameraState ===
+                "ready"
+                  ? "live-dot"
+                  : ""
+              }
+            />
+
+            {cameraState ===
+            "ready"
+              ? "LIVE"
+              : "CAMERA"}
+          </div>
+        </div>
+
+        {cameraState ===
+          "idle" && (
+          <div className="training-camera-overlay">
+            <div className="large-camera-icon">
+              ◉
+            </div>
+
+            <p className="overlay-kicker">
+              MoveSync Training
+            </p>
+
+            <h2>
+              Ready to move?
+            </h2>
+
+            <p>
+              Your camera is used to
+              track hand movement
+              directly in your browser.
+            </p>
+
+            <button
+              className="training-primary"
+              onClick={
+                startCamera
+              }
+            >
+              Enable Camera
+            </button>
+          </div>
+        )}
+
+        {cameraState ===
+          "loading" && (
+          <div className="training-camera-overlay">
+            <div className="training-loader" />
+
+            <p className="overlay-kicker">
+              PREPARING
+            </p>
+
+            <h2>
+              Setting up tracking
+            </h2>
+
+            <p>
+              {status}
+            </p>
+          </div>
+        )}
+
+        {cameraState ===
+          "error" && (
+          <div className="training-camera-overlay">
+            <div className="large-camera-icon">
+              !
+            </div>
+
+            <p className="overlay-kicker">
+              TRACKING ERROR
+            </p>
+
+            <h2>
+              We couldn't start
+            </h2>
+
+            <p>
+              {status}
+            </p>
+
+            {debugError && (
+              <code className="debug-box">
+                {debugError}
+              </code>
+            )}
+
+            <button
+              className="training-primary"
+              onClick={
+                startCamera
+              }
+            >
+              Try Again
+            </button>
+          </div>
+        )}
+
+        {cameraState ===
+          "ready" && (
+          <div className="camera-bottom-hud">
+            <div>
+              <span>
+                {currentTask.name}
+              </span>
+
+              <strong>
+                {phaseLabel}
+              </strong>
+            </div>
+
+            <div>
+              <span>
+                HANDS DETECTED
+              </span>
+
+              <strong>
+                {handCount}
+              </strong>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <aside className="training-sidebar">
+        <div className="sidebar-scroll">
+          <div className="training-sidebar-header">
+            <div>
+              <span>
+                SESSION
+              </span>
+
+              <strong>
+                {String(
+                  taskIndex + 1
+                ).padStart(
+                  2,
+                  "0"
+                )}
+                <em>
+                  /05
+                </em>
+              </strong>
+            </div>
+
+            <button
+              className="training-exit"
+              onClick={() => {
+                stopEverything();
+                onExit();
+              }}
+            >
+              Exit
+            </button>
+          </div>
+
+          <div className="session-progress">
+            <div>
+              <span>
+                Session progress
+              </span>
+
+              <span>
+                {Math.round(
+                  progress
+                )}%
+              </span>
+            </div>
+
+            <div className="session-progress-track">
+              <div
+                style={{
+                  width:
+                    `${progress}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <section className="task-header">
+            <span>
+              CHALLENGE{" "}
+              {String(
+                currentTask.number
+              ).padStart(
+                2,
+                "0"
+              )}
+            </span>
+
+            <h1>
+              {currentTask.name}
+            </h1>
+
+            <p>
+              {currentTask.instruction}
+            </p>
+          </section>
+
+          <div
+            className={`status-card ${
+              phase ===
+                "holding" ||
+              phase ===
+                "success"
+                ? "status-active"
+                : ""
+            }`}
+          >
+            <div className="status-card-top">
+              <span>
+                {phase ===
+                "calibrating"
+                  ? "CALIBRATION"
+                  : "STATUS"}
+              </span>
+
+              <span>
+                {phaseLabel}
+              </span>
+            </div>
+
+            <strong>
+              {phase ===
+              "calibrating"
+                ? "Stay still"
+                : phase ===
+                  "holding"
+                ? "Hold steady"
+                : phase ===
+                  "success"
+                ? "Complete"
+                : "Ready"}
+            </strong>
+
+            <p>
+              {status}
+            </p>
+
+            {phase ===
+              "holding" && (
+              <div className="hold-track">
+                <div
+                  style={{
+                    width:
+                      `${holdProgress}%`,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          <section className="live-metrics">
+            <div className="metrics-heading">
+              <span>
+                LIVE METRICS
+              </span>
+
+              <span>
+                Measured in session
+              </span>
+            </div>
+
+            <div className="metric-item">
+              <span>
+                Accuracy
+              </span>
+
+              <strong>
+                {accuracy}%
+              </strong>
+            </div>
+
+            <div className="metric-item">
+              <span>
+                Precision
+              </span>
+
+              <strong>
+                {precision}%
+              </strong>
+            </div>
+
+            <div className="metric-item">
+              <span>
+                Stability
+              </span>
+
+              <strong>
+                {stability}%
+              </strong>
+            </div>
+
+            <div className="metric-item">
+              <span>
+                Control
+              </span>
+
+              <strong>
+                {control}%
+              </strong>
+            </div>
+
+            <div className="metric-item">
+              <span>
+                Speed
+              </span>
+
+              <strong>
+                {speed}%
+              </strong>
+            </div>
+
+            <div className="metric-item">
+              <span>
+                Score
+              </span>
+
+              <strong>
+                {score}
+              </strong>
+            </div>
+          </section>
+
+          <section className="secondary-metrics">
+            <div>
+              <span>
+                TIME
+              </span>
+
+              <strong>
+                {formatDuration(
+                  elapsed
+                )}
+              </strong>
+            </div>
+
+            <div>
+              <span>
+                ERRORS
+              </span>
+
+              <strong>
+                {errors}
+              </strong>
+            </div>
+          </section>
+
+          <section className="task-list">
+            <div className="task-list-heading">
+              <span>
+                SESSION TASKS
+              </span>
+            </div>
+
+            {TRAINING_CHALLENGES.map(
+              (
+                item,
+                index
+              ) => (
+                <div
+                  key={item.id}
+                  className={`task-list-item ${
+                    index <
+                    taskIndex
+                      ? "done"
+                      : index ===
+                        taskIndex
+                      ? "current"
+                      : ""
+                  }`}
+                >
+                  <span>
+                    {index <
+                    taskIndex
+                      ? "✓"
+                      : String(
+                          index + 1
+                        ).padStart(
+                          2,
+                          "0"
+                        )}
+                  </span>
+
+                  <strong>
+                    {item.name}
+                  </strong>
+
+                  {index ===
+                    taskIndex && (
+                    <em>
+                      NOW
+                    </em>
+                  )}
+                </div>
+              )
+            )}
+          </section>
+        </div>
+      </aside>
     </main>
   );
 }
