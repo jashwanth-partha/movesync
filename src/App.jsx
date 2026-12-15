@@ -5,7 +5,12 @@ import * as THREE from "three";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
 import AppShell from "./app/AppShell";
-import { CREATURES, ENVIRONMENTS, MAX_FIELD_OBJECTS } from "./features/playground/data";
+import FieldOverlay from "./app/FieldOverlay";
+import {
+  CREATURES,
+  ENVIRONMENTS,
+  MAX_FIELD_OBJECTS,
+} from "./features/playground/data";
 import {
   disposeObjectResources,
   makeCreature,
@@ -51,6 +56,8 @@ function App() {
 
   const cameraRequest = useRef(null);
 
+  const trackingRequestId = useRef(0);
+
   const trackingFrame = useRef(null);
 
   const pointerDrag = useRef(null);
@@ -71,7 +78,7 @@ function App() {
 
   const [selected, setSelected] = useState("blob");
 
-  const [activeTool, setActiveTool] = useState("creatures");
+  const [activePanel, setActivePanel] = useState(null);
 
   const [message, setMessage] = useState("Your little world is waiting.");
 
@@ -219,15 +226,15 @@ function App() {
         : null;
 
     const camera = new THREE.PerspectiveCamera(
-      42,
+      40,
       host.clientWidth / host.clientHeight,
       0.1,
       100,
     );
 
-    camera.position.set(0, 5.5, 10.5);
+    camera.position.set(0, 4.8, 8.4);
 
-    camera.lookAt(0, 0.8, 0);
+    camera.lookAt(0, 0.82, 0);
 
     let renderer;
 
@@ -266,7 +273,7 @@ function App() {
     host.appendChild(renderer.domElement);
 
     const field = createFieldEnvironment(scene, ENVIRONMENTS.meadow);
-    const { floor, grid } = field;
+    const { floor } = field;
 
     const handCursor = new THREE.Group();
 
@@ -341,7 +348,6 @@ function App() {
       objects,
       host,
       floor,
-      grid,
       field,
 
       handCursor,
@@ -389,10 +395,12 @@ function App() {
       renderer.domElement.setPointerCapture?.(event.pointerId);
 
       pointerDrag.current = { target, pointerId: event.pointerId };
+      renderer.domElement.style.cursor = "grabbing";
 
       target.userData.reactionUntil = performance.now() + 900;
 
       if (target.userData.kind === "creature") {
+        setSelected(target.userData.creatureId);
         target.userData.jumpVelocity =
           target.userData.creatureId === "bunny" ? 4.8 : 3.7;
       } else {
@@ -407,7 +415,10 @@ function App() {
     };
 
     const onPointerMove = (event) => {
-      if (!pointerDrag.current) return;
+      if (!pointerDrag.current) {
+        renderer.domElement.style.cursor = hitObject(event) ? "grab" : "default";
+        return;
+      }
 
       const rect = renderer.domElement.getBoundingClientRect();
 
@@ -435,6 +446,7 @@ function App() {
     const onPointerUp = () => {
       if (pointerDrag.current) {
         pointerDrag.current = null;
+        renderer.domElement.style.cursor = "grab";
 
         setMessage("Perfect. Keep creating!");
       }
@@ -896,13 +908,6 @@ function App() {
 
     api.floor.material.needsUpdate = true;
 
-    for (const material of Array.isArray(api.grid.material)
-      ? api.grid.material
-      : [api.grid.material]) {
-      material.transparent = true;
-      material.opacity = cameraMode ? 0.1 : 0.045;
-      material.needsUpdate = true;
-    }
   }, [mode, environment]);
 
   useEffect(() => {
@@ -935,6 +940,18 @@ function App() {
       }
     });
     api.selectedCreatureId = selected;
+    const focusedCreature = api.objects.find(
+      (object) =>
+        object.userData.kind === "creature" &&
+        object.userData.creatureId === selected,
+    );
+    if (focusedCreature) {
+      const bounds = new THREE.Box3().setFromObject(focusedCreature);
+      const size = new THREE.Vector3();
+      bounds.getSize(size);
+      const radius = Math.max(size.x, size.z) * 0.62 + 0.2;
+      api.selectionHalo.scale.set(radius, 1, radius);
+    }
 
     const latestToy = [...api.objects]
 
@@ -951,6 +968,7 @@ function App() {
 
   const stopCamera = useCallback(() => {
     cameraRequestId.current += 1;
+    trackingRequestId.current += 1;
 
     if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
 
@@ -987,6 +1005,8 @@ function App() {
     setHandSeen(false);
 
     setTrackingLoading(false);
+
+    setMode("world");
 
     updateStatus("Camera off");
   }, [updateStatus]);
@@ -1090,9 +1110,13 @@ function App() {
   }, [updateStatus]);
 
   const startHandTracking = useCallback(async () => {
+    const requestId = trackingRequestId.current + 1;
+    trackingRequestId.current = requestId;
+
     if (!cameraStream.current || !videoRef.current) {
       await startCamera();
 
+      if (requestId !== trackingRequestId.current) return;
       if (!cameraStream.current || !videoRef.current) return;
     }
 
@@ -1108,6 +1132,7 @@ function App() {
       updateStatus("Loading hand tracking model...");
 
       const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
+      if (requestId !== trackingRequestId.current) return;
 
       const landmarker = await HandLandmarker.createFromOptions(vision, {
         baseOptions: {
@@ -1122,6 +1147,11 @@ function App() {
         numHands: 1,
       });
 
+      if (requestId !== trackingRequestId.current) {
+        landmarker.close();
+        return;
+      }
+
       handTask.current = landmarker;
 
       setTrackingOn(true);
@@ -1129,6 +1159,11 @@ function App() {
       updateStatus("Show one hand to the camera");
 
       const detect = () => {
+        if (requestId !== trackingRequestId.current) {
+          trackingFrame.current = null;
+          return;
+        }
+
         trackingFrame.current = requestAnimationFrame(detect);
 
         const video = videoRef.current;
@@ -1257,7 +1292,7 @@ function App() {
 
             api.handCursor.position.set(floorPoint.x, 0, floorPoint.z);
 
-            api.cursorRing.material.color.setHex(pinch ? 0xffb45e : 0x65e6bd);
+            api.cursorRing.material.color.setHex(pinch ? 0xd9f27a : 0xe77c61);
 
             api.cursorRing.scale.setScalar(pinch ? 1.22 : 1);
           } else {
@@ -1368,6 +1403,8 @@ function App() {
 
       detect();
     } catch (error) {
+      if (requestId !== trackingRequestId.current) return;
+
       console.error("Hand tracking setup:", error);
 
       updateStatus("Hand tracking could not load");
@@ -1376,13 +1413,14 @@ function App() {
         "Check your internet connection and try again. Touch and mouse still work.",
       );
     } finally {
-      setTrackingLoading(false);
+      if (requestId === trackingRequestId.current) setTrackingLoading(false);
     }
   }, [startCamera, updateStatus]);
 
   useEffect(() => {
     return () => {
       cameraRequestId.current += 1;
+      trackingRequestId.current += 1;
 
       if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
 
@@ -1392,6 +1430,21 @@ function App() {
         cameraStream.current.getTracks().forEach((track) => track.stop());
     };
   }, []);
+
+  const toggleCamera = useCallback(() => {
+    if (cameraOn || mode === "camera" || cameraRequest.current !== null) {
+      stopCamera();
+      setActivePanel(null);
+      return;
+    }
+
+    startCamera();
+  }, [cameraOn, mode, startCamera, stopCamera]);
+
+  const toggleHandTracking = useCallback(() => {
+    if (trackingOn) stopCamera();
+    else startHandTracking();
+  }, [startHandTracking, stopCamera, trackingOn]);
 
   const chosen = CREATURES.find((item) => item.id === selected) || CREATURES[0];
 
@@ -1552,504 +1605,50 @@ function App() {
   };
 
   return (
-    <AppShell mode={mode} cameraOn={cameraOn} trackingOn={trackingOn}>
-      <main className="field-layout" id="playground">
-        <aside className="collection-rail" aria-label="World and companion collection">
-          <div className="rail-edition">
-            <span>FIELD JOURNAL</span>
-            <span>NO. 01</span>
-          </div>
-
-          <div className="rail-intro">
-            <p className="rail-overline">YOUR PRIVATE CONSERVATORY</p>
-            <h1>
-              A place to
-              <br />
-              <em>come alive.</em>
-            </h1>
-            <p>
-              A small world with room for wonder. Choose a friend and see where
-              the day goes.
-            </p>
-          </div>
-
-          <section className="mode-section" aria-labelledby="world-mode-title">
-            <div className="rail-section-heading">
-              <h2 id="world-mode-title">Choose a world</h2>
-              <span>01</span>
-            </div>
-
-            <div className="world-switch" role="group" aria-label="Playground mode">
-              <button
-                type="button"
-                className={mode === "world" ? "world-option active" : "world-option"}
-                aria-pressed={mode === "world"}
-                onClick={() => {
-                  if (cameraOn || cameraRequest.current !== null) stopCamera();
-                  setMode("world");
-                }}
-              >
-                <span className="world-mark" aria-hidden="true">
-                  <i />
-                </span>
-                <span className="world-copy">
-                  <strong>Field</strong>
-                  <small>A world of your own</small>
-                </span>
-                <span className="world-indicator" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                className={mode === "camera" ? "world-option active" : "world-option"}
-                aria-pressed={mode === "camera"}
-                onClick={() => {
-                  if (cameraOn) setMode("camera");
-                  else startCamera();
-                }}
-              >
-                <span className="camera-mark" aria-hidden="true">
-                  <i />
-                </span>
-                <span className="world-copy">
-                  <strong>In your space</strong>
-                  <small>Camera overlay</small>
-                </span>
-                <span className="world-indicator" aria-hidden="true" />
-              </button>
-            </div>
-          </section>
-
-          <section className="resident-section" aria-labelledby="residents-title">
-            <div className="rail-section-heading">
-              <h2 id="residents-title">The residents</h2>
-              <span>{String(CREATURES.length).padStart(2, "0")}</span>
-            </div>
-            <p className="resident-intro">Choose who to bring into focus.</p>
-
-            <div className="resident-list">
-              {CREATURES.map((creature, index) => (
-                <button
-                  key={creature.id}
-                  type="button"
-                  className={
-                    selected === creature.id
-                      ? "resident-option selected"
-                      : "resident-option"
-                  }
-                  aria-pressed={selected === creature.id}
-                  onClick={() => {
-                    setSelected(creature.id);
-                    setMessage(`${creature.name} says hello!`);
-                  }}
-                >
-                  <span
-                    className={`resident-portrait portrait-${creature.id}`}
-                    aria-hidden="true"
-                  >
-                    <span>{String(index + 1).padStart(2, "0")}</span>
-                    <i />
-                  </span>
-                  <span className="resident-copy">
-                    <strong>{creature.name}</strong>
-                    <small>{creature.description}</small>
-                  </span>
-                  <span className="resident-state" aria-hidden="true">
-                    {selected === creature.id ? "In focus" : "Meet"}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <p className="rail-note">
-            <span className="note-stem" aria-hidden="true" />
-            Pinch to pick up a friend. Let go to set them down.
-          </p>
-        </aside>
-
-        <section className="stage-column" aria-label="Interactive playground">
-          <div className="stage-heading">
-            <div>
-              <p className="stage-kicker">THE LIVING FIELD <span>/</span> 01</p>
-              <h2>
-                {mode === "world"
-                  ? `${ENVIRONMENTS[environment].name} field`
-                  : "A world around you"}
-              </h2>
-            </div>
-
-            <div className="stage-tools">
-              <span className="object-count">
-                <i aria-hidden="true" />
-                {String(objectCount).padStart(2, "0")} in the field
-              </span>
-              <button
-                className="reset-action"
-                type="button"
-                onClick={clearPlayground}
-              >
-                <span aria-hidden="true">↺</span>
-                Reset field
-              </button>
-            </div>
-          </div>
-
-          <div className={`stage ${mode === "camera" ? "camera-stage" : ""}`}>
-            <video
-              ref={videoRef}
-              className="camera-video"
-              aria-hidden="true"
-              autoPlay
-              muted
-              playsInline
-            />
-            <div className="scene-mount" ref={mountRef} />
-
-            <div className="stage-topline">
-              <span className="stage-chip">
-                <i aria-hidden="true" />
-                {mode === "camera" ? "IN YOUR SPACE" : "OPEN WORLD"}
-              </span>
-              <span className="stage-coordinates">01 <i /> THE FIELD</span>
-            </div>
-
-            <div className="stage-bottomline">
-              <span className="status-pill" role="status" aria-live="polite">
-                <i className={handSeen ? "status-live" : ""} aria-hidden="true" />
-                {status}
-              </span>
-              <span className="drag-hint">Drag to guide a friend</span>
-            </div>
-
-            {mode === "camera" && !cameraOn && (
-              <div className="camera-placeholder">
-                <span className="camera-mark camera-mark-large" aria-hidden="true">
-                  <i />
-                </span>
-                <p className="camera-eyebrow">YOUR SPACE, REIMAGINED</p>
-                <h3>Bring the field to you.</h3>
-                <p>
-                  Allow camera access to let your companions wander into the
-                  room around you.
-                </p>
-                <button
-                  className="camera-enable"
-                  type="button"
-                  onClick={startCamera}
-                >
-                  Enable camera
-                  <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="scene-caption">
-            <p role="status" aria-live="polite">{message}</p>
-            <span>Move a little. Imagine a lot.</span>
-          </div>
-
-          <div className="playbar" aria-label="Playground controls">
-            <div className="place-tools" role="group" aria-label="Choose what to create">
-              <span className="playbar-label">Bring into the field</span>
-              <button
-                type="button"
-                className={activeTool === "creatures" ? "place-tool active" : "place-tool"}
-                aria-pressed={activeTool === "creatures"}
-                onClick={() => setActiveTool("creatures")}
-              >
-                <span className="place-tool-mark creature-tool-mark" aria-hidden="true" />
-                Companions
-              </button>
-              <button
-                type="button"
-                className={activeTool === "objects" ? "place-tool active" : "place-tool"}
-                aria-pressed={activeTool === "objects"}
-                onClick={() => setActiveTool("objects")}
-              >
-                <span className="place-tool-mark object-tool-mark" aria-hidden="true" />
-                Playthings
-              </button>
-            </div>
-
-            <span className="playbar-rule" aria-hidden="true" />
-
-            <button
-              className="gesture-action"
-              type="button"
-              onClick={trackingOn ? stopCamera : startHandTracking}
-              disabled={trackingLoading}
-              aria-pressed={trackingOn}
-            >
-              <span className="gesture-action-mark" aria-hidden="true">✳</span>
-              <span>
-                <strong>
-                  {trackingLoading
-                    ? "Preparing hands…"
-                    : trackingOn
-                      ? "Hand control on"
-                      : "Use your hands"}
-                </strong>
-                <small>{trackingOn ? "Pinch to move" : "Camera gesture control"}</small>
-              </span>
-              <i className={trackingOn ? "gesture-toggle on" : "gesture-toggle"} aria-hidden="true" />
-            </button>
-
-            <button
-              className={cameraOn ? "camera-action on" : "camera-action"}
-              type="button"
-              onClick={cameraOn ? stopCamera : startCamera}
-            >
-              <span className="camera-mark" aria-hidden="true"><i /></span>
-              {cameraOn ? "Leave camera" : "Camera view"}
-            </button>
-          </div>
-        </section>
-
-        <aside className="studio-rail" aria-label="Field studio">
-          <div className="studio-heading">
-            <div className="studio-index">
-              <span>FIELD STUDIO</span>
-              <span>02 / 02</span>
-            </div>
-            <h2>Shape your world.</h2>
-            <p>Choose a companion, then make it feel like yours.</p>
-          </div>
-
-          <section className="maker-section" aria-labelledby="maker-title">
-            <div className="maker-heading">
-              <h3 id="maker-title">
-                {activeTool === "creatures" ? "Invite a resident" : "Choose a form"}
-              </h3>
-              <span>03</span>
-            </div>
-
-            {activeTool === "creatures" ? (
-              <div className="maker-list">
-                {CREATURES.map((creature) => (
-                  <button
-                    key={creature.id}
-                    className="maker-option"
-                    type="button"
-                    onClick={() => addCreature(creature.id)}
-                    aria-label={`Add ${creature.name} to the field`}
-                  >
-                    <span className={`maker-symbol maker-${creature.id}`} aria-hidden="true">
-                      <i />
-                    </span>
-                    <span className="maker-copy">
-                      <strong>{creature.name}</strong>
-                      <small>{creature.type}</small>
-                    </span>
-                    <span className="maker-add" aria-hidden="true">+</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="maker-list">
-                <button className="maker-option" type="button" onClick={() => addToy("sphere")}>
-                  <span className="maker-symbol toy-sphere" aria-hidden="true" />
-                  <span className="maker-copy"><strong>Soft sphere</strong><small>Sphere</small></span>
-                  <span className="maker-add" aria-hidden="true">+</span>
-                </button>
-                <button className="maker-option" type="button" onClick={() => addToy("box")}>
-                  <span className="maker-symbol toy-cube" aria-hidden="true" />
-                  <span className="maker-copy"><strong>Wooden block</strong><small>Cube</small></span>
-                  <span className="maker-add" aria-hidden="true">+</span>
-                </button>
-                <button className="maker-option" type="button" onClick={() => addToy("ring")}>
-                  <span className="maker-symbol toy-ring" aria-hidden="true" />
-                  <span className="maker-copy"><strong>Orbit ring</strong><small>Ring</small></span>
-                  <span className="maker-add" aria-hidden="true">+</span>
-                </button>
-              </div>
-            )}
-          </section>
-
-          <div className="focus-note" aria-live="polite">
-            <span className={`focus-portrait portrait-${chosen.id}`} aria-hidden="true" />
-            <span><small>IN FOCUS</small><strong>{chosen.name}</strong></span>
-            <span className="focus-type">{chosen.type}</span>
-          </div>
-
-          <section className="finish-section" aria-labelledby="finish-title">
-            <div className="section-heading">
-              <div>
-                <span className="studio-kicker">FINISHING TOUCHES</span>
-                <h3 id="finish-title">Make it yours</h3>
-              </div>
-              <span className="section-number">02</span>
-            </div>
-
-            <div className="palette-heading">
-              <span>Colour palette</span>
-              <span>{studioColor.toUpperCase()}</span>
-            </div>
-            <div className="palette-row">
-              {[
-                "#91d8bd",
-                "#f0b5c4",
-                "#f2c879",
-                "#91b9e7",
-                "#b6a0e0",
-                "#f3a88e",
-              ].map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  className={studioColor === color ? "palette-swatch active" : "palette-swatch"}
-                  style={{ backgroundColor: color }}
-                  onClick={() => setStudioColor(color)}
-                  aria-label={`Set colour ${color}`}
-                  aria-pressed={studioColor === color}
-                  title={color}
-                />
-              ))}
-              <label className="custom-swatch" title="Choose a custom colour">
-                <input
-                  type="color"
-                  value={studioColor}
-                  onChange={(event) => setStudioColor(event.target.value)}
-                  aria-label="Choose a custom creature and toy colour"
-                />
-                <span aria-hidden="true">+</span>
-              </label>
-            </div>
-
-            <label className="scale-control">
-              <span className="scale-heading">
-                <span>Next plaything scale</span>
-                <strong>{studioScale.toFixed(2)}×</strong>
-              </span>
-              <input
-                type="range"
-                min="0.65"
-                max="1.6"
-                step="0.05"
-                value={studioScale}
-                onChange={(event) => setStudioScale(Number(event.target.value))}
-                aria-label="Next plaything scale"
-              />
-            </label>
-
-            <div className="environment-control">
-              <div className="palette-heading">
-                <span>Field atmosphere</span>
-                <span>LIGHT / 03</span>
-              </div>
-              <div className="environment-list" role="group" aria-label="Choose field atmosphere">
-                {Object.entries(ENVIRONMENTS).map(([key, preset]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={environment === key ? "environment-choice active" : "environment-choice"}
-                    onClick={() => setEnvironment(key)}
-                    aria-pressed={environment === key}
-                  >
-                    <span className={`environment-tone tone-${key}`} aria-hidden="true" />
-                    <span>{preset.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <section className="gesture-guide" aria-labelledby="gesture-title">
-            <div className="guide-heading">
-              <span className="studio-kicker">NATURAL CONTROL</span>
-              <span className={trackingOn ? "tracking-indicator active" : "tracking-indicator"}>
-                <i aria-hidden="true" />
-                {trackingLoading
-                  ? "LOADING"
-                  : trackingOn
-                    ? "LIVE"
-                    : cameraOn
-                      ? "READY"
-                      : "CAMERA OFF"}
-              </span>
-            </div>
-            <h3 id="gesture-title">Reach in, pick up.</h3>
-            <p>Pinch thumb and finger to lift a friend. Move your hand, then release.</p>
-            <button
-              className="tracking-action"
-              type="button"
-              onClick={trackingOn ? stopCamera : startHandTracking}
-              disabled={trackingLoading}
-              aria-pressed={trackingOn}
-            >
-              {trackingLoading
-                ? "Preparing hand control…"
-                : trackingOn
-                  ? "Turn hand control off"
-                  : "Try hand control"}
-              <span aria-hidden="true">↗</span>
-            </button>
-          </section>
-
-          <section className="star-field" aria-labelledby="star-title">
-            <div className="star-heading">
-              <span className="star-emblem" aria-hidden="true">✦</span>
-              <span className="studio-kicker">A SMALL GAME IN THE FIELD</span>
-            </div>
-            <h3 id="star-title">Star Catcher</h3>
-            <p>Guide a friend into the light. How many stars can you find?</p>
-
-            <div className="star-stats">
-              <div><span>Stars</span><strong>{gameScore}</strong></div>
-              <div>
-                <span>Time</span>
-                <strong className={gameTime <= 10 ? "star-time-warning" : ""}>{gameTime}<small>s</small></strong>
-              </div>
-              <div
-                className="star-progress"
-                role="progressbar"
-                aria-label="Star Catcher time remaining"
-                aria-valuemin="0"
-                aria-valuemax="60"
-                aria-valuenow={gameTime}
-              >
-                <span style={{ width: `${(gameTime / 60) * 100}%` }} />
-              </div>
-            </div>
-
-            {gameStatus === "playing" ? (
-              <button className="star-action" type="button" onClick={pauseStarCatcher}>
-                Pause the game <span aria-hidden="true">Ⅱ</span>
-              </button>
-            ) : gameStatus === "paused" ? (
-              <button className="star-action" type="button" onClick={pauseStarCatcher}>
-                Resume the game <span aria-hidden="true">↗</span>
-              </button>
-            ) : (
-              <button className="star-action" type="button" onClick={startStarCatcher}>
-                {gameStatus === "finished" ? "Play another round" : "Begin Star Catcher"}
-                <span aria-hidden="true">↗</span>
-              </button>
-            )}
-
-            {gameStatus !== "idle" && (
-              <button className="star-reset" type="button" onClick={resetStarCatcher}>
-                Reset round
-              </button>
-            )}
-            <p className="star-hint">
-              {gameStatus === "playing"
-                ? "Move anything in the field into the glowing star."
-                : gameStatus === "paused"
-                  ? "Your game is paused."
-                  : gameStatus === "finished"
-                    ? `You found ${gameScore} ${gameScore === 1 ? "star" : "stars"}.`
-                    : "A gentle challenge. Every companion and plaything can help."}
-            </p>
-          </section>
-        </aside>
-      </main>
-
-      <footer className="field-footer">
-        <span>MoveSync <i>—</i> The Living Field</span>
-        <span>Made for curious minds</span>
-      </footer>
+    <AppShell
+      environmentName={ENVIRONMENTS[environment].name}
+      mode={mode}
+      cameraOn={cameraOn}
+      cameraPending={cameraRequest.current !== null}
+      trackingOn={trackingOn}
+      trackingLoading={trackingLoading}
+      status={status}
+      onCameraToggle={toggleCamera}
+      onTrackingToggle={toggleHandTracking}
+    >
+      <FieldOverlay
+        mode={mode}
+        cameraOn={cameraOn}
+        trackingOn={trackingOn}
+        status={status}
+        handSeen={handSeen}
+        environment={environment}
+        setEnvironment={setEnvironment}
+        selected={selected}
+        setSelected={setSelected}
+        chosen={chosen}
+        objectCount={objectCount}
+        activePanel={activePanel}
+        setActivePanel={setActivePanel}
+        message={message}
+        setMessage={setMessage}
+        addCreature={addCreature}
+        addToy={addToy}
+        studioColor={studioColor}
+        setStudioColor={setStudioColor}
+        studioScale={studioScale}
+        setStudioScale={setStudioScale}
+        gameStatus={gameStatus}
+        gameScore={gameScore}
+        gameTime={gameTime}
+        startCamera={startCamera}
+        startStarCatcher={startStarCatcher}
+        pauseStarCatcher={pauseStarCatcher}
+        resetStarCatcher={resetStarCatcher}
+        clearPlayground={clearPlayground}
+        cameraVideoRef={videoRef}
+        sceneMountRef={mountRef}
+      />
     </AppShell>
   );
 }

@@ -1,5 +1,49 @@
 import * as THREE from "three";
 
+import { ENVIRONMENTS } from "../data";
+import { createLandscapes } from "./landscapes";
+
+function createTerrainGeometry(relief) {
+  const geometry = new THREE.PlaneGeometry(54, 42, 64, 50);
+  geometry.rotateX(-Math.PI / 2);
+
+  const positions = geometry.getAttribute("position");
+  const basePositions = positions.array.slice();
+  geometry.userData.basePositions = basePositions;
+
+  updateTerrainGeometry(geometry, relief);
+  return geometry;
+}
+
+function smoothStep(edge0, edge1, value) {
+  const normalized = THREE.MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1);
+  return normalized * normalized * (3 - 2 * normalized);
+}
+
+function updateTerrainGeometry(geometry, relief) {
+  const positions = geometry.getAttribute("position");
+  const basePositions = geometry.userData.basePositions;
+
+  for (let index = 0; index < positions.count; index += 1) {
+    const offset = index * 3;
+    const x = basePositions[offset];
+    const z = basePositions[offset + 2];
+    const edgeDistance = Math.max(Math.abs(x) / 6, Math.abs(z) / 4.4);
+    const edge = smoothStep(0.92, 1.52, edgeDistance);
+    const rollingHeight =
+      Math.sin(x * 0.29 + Math.cos(z * 0.16)) * 0.34 +
+      Math.cos(z * 0.32 - x * 0.08) * 0.25 +
+      Math.sin((x + z) * 0.17) * 0.12;
+
+    positions.array[offset + 1] =
+      basePositions[offset + 1] + edge * relief * rollingHeight;
+  }
+
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+}
+
 function createPlantMaterials(preset) {
   const stem = new THREE.MeshStandardMaterial({
     color: preset.foliage,
@@ -57,7 +101,7 @@ function addPlant(environment, position, scale, phase, materials, geometries) {
 }
 
 function createPollen(environment, color) {
-  const count = 34;
+  const count = 22;
   const positions = new Float32Array(count * 3);
   const phases = new Float32Array(count);
 
@@ -88,35 +132,18 @@ function createPollen(environment, color) {
 
 export function createFieldEnvironment(scene, preset) {
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(100, 100),
+    createTerrainGeometry(preset.terrainRelief),
     new THREE.MeshStandardMaterial({
       color: preset.floor,
-      roughness: 0.92,
+      roughness: 0.96,
       metalness: 0,
     }),
   );
-  floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.035;
   floor.receiveShadow = true;
   scene.add(floor);
 
-  const grid = new THREE.GridHelper(
-    26,
-    26,
-    preset.gridMajor,
-    preset.gridMinor,
-  );
-  grid.position.y = -0.015;
-  for (const material of Array.isArray(grid.material)
-    ? grid.material
-    : [grid.material]) {
-    material.transparent = true;
-    material.opacity = 0.045;
-    material.depthWrite = false;
-  }
-  scene.add(grid);
-
-  const fog = new THREE.Fog(preset.background, 13, 36);
+  const fog = new THREE.Fog(preset.background, preset.fogNear, preset.fogFar);
   scene.fog = fog;
 
   const ambient = new THREE.HemisphereLight(
@@ -130,7 +157,7 @@ export function createFieldEnvironment(scene, preset) {
     preset.sunlight,
     preset.sunlightIntensity,
   );
-  sunlight.position.set(-5, 9, 6);
+  sunlight.position.set(...preset.sunlightPosition);
   sunlight.castShadow = true;
   sunlight.shadow.mapSize.set(1024, 1024);
   sunlight.shadow.camera.left = -10;
@@ -138,7 +165,11 @@ export function createFieldEnvironment(scene, preset) {
   sunlight.shadow.camera.top = 10;
   sunlight.shadow.camera.bottom = -10;
   sunlight.shadow.bias = -0.0004;
+  sunlight.shadow.radius = 5;
   scene.add(sunlight);
+
+  const landscapes = createLandscapes(ENVIRONMENTS);
+  Object.values(landscapes).forEach((landscape) => scene.add(landscape));
 
   const environment = new THREE.Group();
   environment.name = "field-environment";
@@ -185,10 +216,10 @@ export function createFieldEnvironment(scene, preset) {
 
   return {
     floor,
-    grid,
     ambient,
     sunlight,
     fog,
+    landscapes,
     environment,
     plants,
     ring,
@@ -201,21 +232,22 @@ export function createFieldEnvironment(scene, preset) {
 export function applyFieldEnvironment(field, preset) {
   field.preset = preset;
   field.floor.material.color.setHex(preset.floor);
-  const gridMaterials = Array.isArray(field.grid.material)
-    ? field.grid.material
-    : [field.grid.material];
-  gridMaterials.forEach((material, index) => {
-    material.color.setHex(index === 0 ? preset.gridMajor : preset.gridMinor);
-  });
+  updateTerrainGeometry(field.floor.geometry, preset.terrainRelief);
   field.ambient.color.setHex(preset.sky);
   field.ambient.groundColor.setHex(preset.ground);
   field.ambient.intensity = preset.ambientIntensity;
   field.sunlight.color.setHex(preset.sunlight);
   field.sunlight.intensity = preset.sunlightIntensity;
+  field.sunlight.position.set(...preset.sunlightPosition);
   field.fog.color.setHex(preset.background);
+  field.fog.near = preset.fogNear;
+  field.fog.far = preset.fogFar;
   field.materials.stem.color.setHex(preset.foliage);
   field.materials.leaf.color.setHex(preset.foliageLight);
   field.materials.flower.color.setHex(preset.pollen);
   field.pollen.material.color.setHex(preset.pollen);
   field.ring.material.color.setHex(preset.path);
+  Object.entries(field.landscapes).forEach(([key, landscape]) => {
+    landscape.visible = key === preset.id;
+  });
 }
