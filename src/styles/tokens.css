@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light;
+
+  --color-background: #f3f0e7;
+  --color-surface: #fbf9f3;
+  --color-text: #1f2c27;
+  --color-text-secondary: #627167;
+  --color-stage: #183d31;
+  --color-action: #325d49;
+  --color-accent: #75956e;
+  --color-gesture: #d9f27a;
+  --color-play: #e77c61;
+  --color-camera: #a6c6d4;
+  --color-border: #d7ded4;
+
+  --font-interface: "Manrope", "Avenir Next", "Segoe UI", sans-serif;
+  --font-editorial: "Fraunces", Georgia, serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+
+  --radius-control: 0.65rem;
+  --radius-panel: 1rem;
+  --radius-stage: 1.25rem;
+
+  --shadow-stage: 0 18px 42px rgb(24 61 49 / 12%);
+  --focus-ring: 0 0 0 3px rgb(50 93 73 / 35%);
+
+  --motion-fast: 150ms ease;
+  --motion-standard: 220ms ease;
+}

@@ -4,201 +4,17 @@ import * as THREE from "three";
 
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
-const ENVIRONMENTS = {
-  meadow: { name: "Meadow", background: 0xe8f1e9, floor: 0xdce9df },
-
-  dusk: { name: "Dusk", background: 0x282b46, floor: 0x414568 },
-
-  candy: { name: "Candy", background: 0xffedf4, floor: 0xf7dbe8 },
-};
-
-const CREATURES = [
-  {
-    id: "blob",
-    name: "BLOBBY",
-    type: "Blob",
-    color: 0x91d8bd,
-    description: "A curious little explorer",
-  },
-
-  {
-    id: "bunny",
-    name: "HOP",
-    type: "Bunny",
-    color: 0xf0b5c4,
-    description: "Always ready to bounce",
-  },
-
-  {
-    id: "bot",
-    name: "PIXEL",
-    type: "Robot",
-    color: 0xf2c879,
-    description: "Your tiny digital friend",
-  },
-];
-
-function makeCreature(type, color) {
-  const root = new THREE.Group();
-
-  const material = new THREE.MeshStandardMaterial({
-    color,
-
-    roughness: 0.65,
-
-    metalness: 0.02,
-  });
-
-  material.userData.studioTint = true;
-
-  const dark = new THREE.MeshStandardMaterial({
-    color: 0x253b35,
-    roughness: 0.55,
-  });
-
-  const white = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.4,
-  });
-
-  const pink = new THREE.MeshStandardMaterial({
-    color: 0xf08ca4,
-    roughness: 0.6,
-  });
-
-  const sphere = (x, y, z, sx, sy, sz, mat, parent = root) => {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), mat);
-
-    mesh.position.set(x, y, z);
-
-    mesh.scale.set(sx, sy, sz);
-
-    mesh.castShadow = true;
-
-    mesh.receiveShadow = true;
-
-    parent.add(mesh);
-
-    return mesh;
-  };
-
-  if (type === "Blob") {
-    sphere(0, 0.78, 0, 0.68, 0.7, 0.57, material);
-
-    sphere(-0.22, 0.92, 0.51, 0.09, 0.12, 0.07, white);
-
-    sphere(0.22, 0.92, 0.51, 0.09, 0.12, 0.07, white);
-
-    sphere(-0.22, 0.92, 0.575, 0.045, 0.065, 0.035, dark);
-
-    sphere(0.22, 0.92, 0.575, 0.045, 0.065, 0.035, dark);
-
-    sphere(0, 0.69, 0.57, 0.11, 0.045, 0.035, pink);
-
-    sphere(-0.48, 0.25, 0, 0.18, 0.22, 0.2, material);
-
-    sphere(0.48, 0.25, 0, 0.18, 0.22, 0.2, material);
-  } else if (type === "Bunny") {
-    sphere(0, 0.63, 0, 0.57, 0.55, 0.5, material);
-
-    sphere(-0.28, 1.38, 0, 0.16, 0.52, 0.15, material).rotation.z = -0.16;
-
-    sphere(0.28, 1.38, 0, 0.16, 0.52, 0.15, material).rotation.z = 0.16;
-
-    sphere(-0.28, 1.38, 0.12, 0.075, 0.34, 0.055, pink);
-
-    sphere(0.28, 1.38, 0.12, 0.075, 0.34, 0.055, pink);
-
-    sphere(-0.19, 0.77, 0.43, 0.075, 0.095, 0.06, white);
-
-    sphere(0.19, 0.77, 0.43, 0.075, 0.095, 0.06, white);
-
-    sphere(-0.19, 0.77, 0.49, 0.038, 0.055, 0.025, dark);
-
-    sphere(0.19, 0.77, 0.49, 0.038, 0.055, 0.025, dark);
-
-    sphere(0, 0.56, 0.49, 0.085, 0.065, 0.045, pink);
-
-    sphere(0, 0.12, -0.36, 0.2, 0.2, 0.2, white);
-  } else {
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.9, 0.9, 0.72),
-      material,
-    );
-
-    body.position.y = 0.75;
-
-    body.castShadow = true;
-
-    root.add(body);
-
-    sphere(-0.2, 0.86, 0.38, 0.085, 0.11, 0.04, white);
-
-    sphere(0.2, 0.86, 0.38, 0.085, 0.11, 0.04, white);
-
-    sphere(-0.2, 0.86, 0.415, 0.04, 0.06, 0.025, dark);
-
-    sphere(0.2, 0.86, 0.415, 0.04, 0.06, 0.025, dark);
-
-    const antenna = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.025, 0.28, 8),
-      dark,
-    );
-
-    antenna.position.set(0, 1.35, 0);
-
-    root.add(antenna);
-
-    sphere(0, 1.52, 0, 0.09, 0.09, 0.09, pink);
-
-    sphere(-0.57, 0.74, 0, 0.12, 0.3, 0.12, dark);
-
-    sphere(0.57, 0.74, 0, 0.12, 0.3, 0.12, dark);
-
-    sphere(-0.25, 0.18, 0, 0.15, 0.18, 0.16, dark);
-
-    sphere(0.25, 0.18, 0, 0.15, 0.18, 0.16, dark);
-  }
-
-  root.userData.kind = "creature";
-
-  root.userData.baseY = 0;
-
-  return root;
-}
-
-function makeToy(color, shape = "sphere") {
-  const group = new THREE.Group();
-
-  const material = new THREE.MeshStandardMaterial({
-    color,
-
-    roughness: 0.42,
-
-    metalness: 0.04,
-  });
-
-  material.userData.studioTint = true;
-
-  let geometry;
-
-  if (shape === "box") geometry = new THREE.BoxGeometry(0.65, 0.65, 0.65);
-  else if (shape === "ring")
-    geometry = new THREE.TorusGeometry(0.36, 0.12, 12, 28);
-  else geometry = new THREE.IcosahedronGeometry(0.43, 1);
-
-  const mesh = new THREE.Mesh(geometry, material);
-
-  mesh.castShadow = true;
-
-  mesh.receiveShadow = true;
-
-  group.add(mesh);
-
-  group.userData.kind = "toy";
-
-  return group;
-}
+import AppShell from "./app/AppShell";
+import { CREATURES, ENVIRONMENTS, MAX_FIELD_OBJECTS } from "./features/playground/data";
+import {
+  disposeObjectResources,
+  makeCreature,
+  makeToy,
+} from "./features/playground/scene/actors";
+import {
+  applyFieldEnvironment,
+  createFieldEnvironment,
+} from "./features/playground/scene/createFieldEnvironment";
 
 function App() {
   // STAR_CATCHER_GAME_LAYER
@@ -230,6 +46,10 @@ function App() {
   const handTask = useRef(null);
 
   const cameraStream = useRef(null);
+
+  const cameraRequestId = useRef(0);
+
+  const cameraRequest = useRef(null);
 
   const trackingFrame = useRef(null);
 
@@ -274,6 +94,11 @@ function App() {
 
     if (!api) return;
 
+    if (api.objects.length >= MAX_FIELD_OBJECTS) {
+      setMessage("The field is full. Clear a little space to add more.");
+      return;
+    }
+
     const creature = CREATURES.find((item) => item.id === id) || CREATURES[0];
 
     const group = makeCreature(creature.type, creature.color);
@@ -281,7 +106,7 @@ function App() {
     const index = api.objects.length;
 
     group.position.set(
-      ((index % 5) - 2) * 1.35,
+      ((index % 5) - 1) * 1.35,
       0,
       -Math.floor(index / 5) * 1.1,
     );
@@ -291,6 +116,8 @@ function App() {
     group.userData.name = creature.name;
 
     group.userData.creatureId = id;
+
+    group.userData.personality = creature.personality;
 
     group.userData.homeX = group.position.x;
 
@@ -317,6 +144,11 @@ function App() {
     const api = sceneApi.current;
 
     if (!api) return;
+
+    if (api.objects.length >= MAX_FIELD_OBJECTS) {
+      setMessage("The field is full. Clear a little space to add more.");
+      return;
+    }
 
     const colors = [0xf3a88e, 0x91b9e7, 0xe7c67e, 0xb6a0e0];
 
@@ -346,7 +178,6 @@ function App() {
 
     api.objects.push(toy);
 
-    
     setObjectCount(api.objects.length);
 
     setMessage("A new plaything appeared.");
@@ -363,7 +194,10 @@ function App() {
 
     if (api.selectionHalo) api.selectionHalo.visible = false;
 
-    api.objects.forEach((object) => api.scene.remove(object));
+    api.objects.forEach((object) => {
+      api.scene.remove(object);
+      disposeObjectResources(object);
+    });
 
     api.objects.length = 0;
 
@@ -379,7 +213,10 @@ function App() {
 
     const scene = new THREE.Scene();
 
-    scene.background = mode === "world" ? new THREE.Color(0xe8f1e9) : null;
+    scene.background =
+      mode === "world"
+        ? new THREE.Color(ENVIRONMENTS.meadow.background)
+        : null;
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -414,59 +251,22 @@ function App() {
 
     renderer.shadowMap.enabled = true;
 
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    renderer.setClearColor(0xe8f1e9, mode === "world" ? 1 : 0);
+    renderer.setClearColor(
+      ENVIRONMENTS.meadow.background,
+      mode === "world" ? 1 : 0,
+    );
+
+    renderer.domElement.setAttribute(
+      "aria-label",
+      "Interactive 3D playground. Drag creatures and toys to move them.",
+    );
 
     host.appendChild(renderer.domElement);
 
-    const ambient = new THREE.HemisphereLight(0xffffff, 0x9aaf9d, 2.0);
-
-    scene.add(ambient);
-
-    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-
-    sun.position.set(-4, 8, 6);
-
-    sun.castShadow = true;
-
-    sun.shadow.mapSize.set(1024, 1024);
-
-    scene.add(sun);
-
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-
-      new THREE.MeshStandardMaterial({
-        color: mode === "world" ? 0xdce9df : 0xffffff,
-
-        roughness: 0.9,
-
-        transparent: mode === "camera",
-
-        opacity: mode === "camera" ? 0.14 : 1,
-      }),
-    );
-
-    floor.rotation.x = -Math.PI / 2;
-
-    floor.position.y = -0.02;
-
-    floor.receiveShadow = true;
-
-    scene.add(floor);
-
-    const grid = new THREE.GridHelper(24, 24, 0xb4cbbb, 0xc9d9ce);
-
-    grid.position.y = 0;
-
-    if (mode === "camera") {
-      grid.material.transparent = true;
-
-      grid.material.opacity = 0.22;
-    }
-
-    scene.add(grid);
+    const field = createFieldEnvironment(scene, ENVIRONMENTS.meadow);
+    const { floor, grid } = field;
 
     const handCursor = new THREE.Group();
 
@@ -474,7 +274,7 @@ function App() {
       new THREE.TorusGeometry(0.24, 0.025, 8, 40),
 
       new THREE.MeshBasicMaterial({
-        color: 0x65e6bd,
+        color: 0xd9f27a,
 
         transparent: true,
 
@@ -514,11 +314,11 @@ function App() {
       new THREE.TorusGeometry(1, 0.025, 8, 48),
 
       new THREE.MeshBasicMaterial({
-        color: 0xffbd68,
+        color: 0xd9f27a,
 
         transparent: true,
 
-        opacity: 0.9,
+        opacity: 0.72,
 
         depthWrite: false,
       }),
@@ -542,6 +342,7 @@ function App() {
       host,
       floor,
       grid,
+      field,
 
       handCursor,
       cursorRing,
@@ -661,33 +462,71 @@ function App() {
       renderer.setSize(width, height);
     };
 
-    window.addEventListener("resize", resize);
+    let resizeObserver;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(host);
+    } else {
+      window.addEventListener("resize", resize);
+    }
 
     let animationId;
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
 
-    const animate = () => {
+    timer.connect(document);
+
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    );
+
+    const animate = (timestamp) => {
       animationId = requestAnimationFrame(animate);
 
-      const delta = Math.min(clock.getDelta(), 0.035);
+      timer.update(timestamp);
 
-      const elapsed = clock.elapsedTime;
+      const delta = Math.min(timer.getDelta(), 0.035);
+
+      const elapsed = timer.getElapsed();
 
       const now = performance.now();
 
-      if (handDrag.current?.target) {
-        const target = handDrag.current.target;
-
+      const focusedObject =
+        handDrag.current?.target ||
+        objects.find(
+          (object) =>
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === api.selectedCreatureId,
+        );
+      if (focusedObject) {
         selectionHalo.visible = true;
 
-        selectionHalo.position.x = target.position.x;
+        selectionHalo.position.x = focusedObject.position.x;
 
-        selectionHalo.position.z = target.position.z;
+        selectionHalo.position.z = focusedObject.position.z;
 
         selectionHalo.position.y = 0.025;
       } else {
         selectionHalo.visible = false;
+      }
+
+      if (!reducedMotion.matches) {
+        field.plants.forEach(({ object, phase, amplitude }) => {
+          object.rotation.z = Math.sin(elapsed * 0.55 + phase) * amplitude;
+        });
+
+        const positions = field.pollen.geometry.getAttribute("position");
+        const basePositions = field.pollen.userData.basePositions;
+        const phases = field.pollen.userData.phases;
+        for (let index = 0; index < phases.length; index += 1) {
+          const offset = index * 3;
+          positions.array[offset] =
+            basePositions[offset] + Math.sin(elapsed * 0.22 + phases[index]) * 0.12;
+          positions.array[offset + 1] =
+            basePositions[offset + 1] +
+            Math.sin(elapsed * 0.68 + phases[index]) * 0.18;
+        }
+        positions.needsUpdate = true;
       }
 
       objects.forEach((object) => {
@@ -705,16 +544,18 @@ function App() {
           // Individual movement personalities
 
           const id = data.creatureId;
+          const personality = data.personality;
+          const speed = personality.pace;
+          const range = personality.wander;
 
-          const speed = id === "bot" ? 0.65 : id === "bunny" ? 1.0 : 0.45;
+          const wanderX = reducedMotion.matches
+            ? data.homeX || 0
+            : (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
 
-          const range = id === "bunny" ? 0.85 : 0.55;
-
-          const wanderX =
-            (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
-
-          const wanderZ =
-            (data.homeZ || 0) + Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
+          const wanderZ = reducedMotion.matches
+            ? data.homeZ || 0
+            : (data.homeZ || 0) +
+              Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
 
           object.position.x +=
             (wanderX - object.position.x) * Math.min(delta * 0.8, 1);
@@ -736,30 +577,48 @@ function App() {
             }
           }
 
-          const bob = Math.sin(elapsed * 2 + phase) * 0.07;
+          const bob = reducedMotion.matches
+            ? 0
+            : Math.sin(elapsed * 2 + phase) * personality.bob;
 
           object.position.y = bob + data.jumpHeight;
 
           // Different movement styles
 
           if (id === "bunny") {
-            object.rotation.z = Math.sin(elapsed * 3 + phase) * 0.045;
+            object.rotation.z = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 3 + phase) * 0.045;
 
-            object.scale.y = 1 + Math.sin(elapsed * 3 + phase) * 0.045;
+            object.scale.y = reducedMotion.matches
+              ? 1
+              : 1 + Math.sin(elapsed * 3 + phase) * personality.bob * 0.5;
           } else if (id === "bot") {
-            object.rotation.y = Math.sin(elapsed * 0.8 + phase) * 0.22;
+            object.rotation.y = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 0.8 + phase) * personality.turn;
 
-            object.rotation.x = Math.sin(elapsed * 1.5 + phase) * 0.025;
+            object.rotation.x = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 1.5 + phase) * 0.025;
           } else {
-            object.rotation.y = Math.sin(elapsed * 0.7 + phase) * 0.2;
+            object.rotation.y = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 0.7 + phase) * personality.turn;
 
-            object.scale.y = 1 + Math.sin(elapsed * 2.4 + phase) * 0.035;
+            object.scale.y = reducedMotion.matches
+              ? 1
+              : 1 + Math.sin(elapsed * 2.4 + phase) * 0.035;
           }
 
           // Temporary excitement reaction
 
-          if (data.reactionUntil > now) {
-            const pulse = 1 + Math.sin(elapsed * 18) * 0.07;
+          if (!reducedMotion.matches && data.reactionUntil > now) {
+            const pulse =
+              1 +
+              Math.sin(elapsed * 18) *
+                0.07 *
+                (personality.reaction || 1);
 
             object.scale.x = pulse;
 
@@ -768,6 +627,14 @@ function App() {
             object.scale.x += (1 - object.scale.x) * delta * 5;
 
             object.scale.z += (1 - object.scale.z) * delta * 5;
+          }
+          if (data.ears && !reducedMotion.matches) {
+            data.ears.forEach((ear, index) => {
+              const direction = index === 0 ? -1 : 1;
+              ear.rotation.z =
+                ear.userData.baseRotationZ +
+                Math.sin(elapsed * speed * 2 + phase) * 0.045 * direction;
+            });
           }
         } else if (data.kind === "toy") {
           // Gravity and floor bounce
@@ -816,11 +683,13 @@ function App() {
 
           // Rotation responds to movement
 
-          object.rotation.x += (data.vz * 0.7 + 0.003) * delta;
+          if (!reducedMotion.matches) {
+            object.rotation.x += (data.vz * 0.7 + 0.003) * delta;
 
-          object.rotation.z -= data.vx * 0.7 * delta;
+            object.rotation.z -= data.vx * 0.7 * delta;
 
-          object.rotation.y += 0.35 * delta;
+            object.rotation.y += 0.35 * delta;
+          }
         }
       });
 
@@ -888,7 +757,7 @@ function App() {
 
       const game = gameRef.current;
 
-      if (game.target) {
+      if (game.target && !reducedMotion.matches) {
         game.target.rotation.y += delta * 1.8;
 
         game.target.position.y = Math.sin(elapsed * 2.8) * 0.08;
@@ -946,7 +815,20 @@ function App() {
       renderer.render(scene, camera);
     };
 
-    animate();
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationId) cancelAnimationFrame(animationId);
+        animationId = null;
+        return;
+      }
+
+      if (animationId === null || animationId === undefined) {
+        animationId = requestAnimationFrame(animate);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    animationId = requestAnimationFrame(animate);
 
     addCreature("blob");
 
@@ -954,12 +836,21 @@ function App() {
 
     addCreature("bot");
 
+    setSelected("blob");
+
+    setMessage("Your little world is waiting.");
+
     updateStatus("Playground ready");
 
     return () => {
       cancelAnimationFrame(animationId);
 
-      window.removeEventListener("resize", resize);
+      timer.dispose();
+
+      if (resizeObserver) resizeObserver.disconnect();
+      else window.removeEventListener("resize", resize);
+
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
 
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
 
@@ -969,15 +860,7 @@ function App() {
 
       renderer.domElement.removeEventListener("pointercancel", onPointerUp);
 
-      scene.traverse((item) => {
-        if (item.geometry) item.geometry.dispose();
-
-        if (item.material) {
-          if (Array.isArray(item.material))
-            item.material.forEach((m) => m.dispose());
-          else item.material.dispose();
-        }
-      });
+      disposeObjectResources(scene);
 
       renderer.dispose();
 
@@ -987,6 +870,8 @@ function App() {
       sceneApi.current = null;
 
       pointerDrag.current = null;
+      gameRef.current.active = false;
+      gameRef.current.target = null;
     };
   }, [addCreature, updateStatus]);
 
@@ -999,13 +884,11 @@ function App() {
 
     const preset = ENVIRONMENTS[environment] || ENVIRONMENTS.meadow;
 
-    api.scene.background = cameraMode
-      ? null
-      : new THREE.Color(preset.background);
+    api.scene.background = cameraMode ? null : new THREE.Color(preset.background);
 
     api.renderer.setClearColor(preset.background, cameraMode ? 0 : 1);
 
-    api.floor.material.color.setHex(cameraMode ? 0xffffff : preset.floor);
+    applyFieldEnvironment(api.field, preset);
 
     api.floor.material.transparent = cameraMode;
 
@@ -1013,11 +896,13 @@ function App() {
 
     api.floor.material.needsUpdate = true;
 
-    api.grid.material.transparent = cameraMode;
-
-    api.grid.material.opacity = cameraMode ? 0.22 : 1;
-
-    api.grid.material.needsUpdate = true;
+    for (const material of Array.isArray(api.grid.material)
+      ? api.grid.material
+      : [api.grid.material]) {
+      material.transparent = true;
+      material.opacity = cameraMode ? 0.1 : 0.045;
+      material.needsUpdate = true;
+    }
   }, [mode, environment]);
 
   useEffect(() => {
@@ -1049,6 +934,7 @@ function App() {
         tintObject(object);
       }
     });
+    api.selectedCreatureId = selected;
 
     const latestToy = [...api.objects]
 
@@ -1064,6 +950,8 @@ function App() {
   }, [studioColor, studioScale, selected, objectCount]);
 
   const stopCamera = useCallback(() => {
+    cameraRequestId.current += 1;
+
     if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
 
     trackingFrame.current = null;
@@ -1104,6 +992,18 @@ function App() {
   }, [updateStatus]);
 
   const startCamera = useCallback(async () => {
+    if (cameraStream.current) {
+      setMode("camera");
+      updateStatus("Camera connected");
+      return;
+    }
+
+    if (cameraRequest.current !== null) return;
+
+    const requestId = cameraRequestId.current + 1;
+    cameraRequestId.current = requestId;
+    cameraRequest.current = requestId;
+
     try {
       updateStatus("Requesting camera permission...");
 
@@ -1121,19 +1021,48 @@ function App() {
 
           audio: false,
         });
-      } catch {
+      } catch (error) {
+        if (
+          error.name !== "OverconstrainedError" &&
+          error.name !== "ConstraintNotSatisfiedError"
+        ) {
+          throw error;
+        }
+
         stream = await navigator.mediaDevices.getUserMedia({
           video: true,
           audio: false,
         });
       }
 
+      if (requestId !== cameraRequestId.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      const video = videoRef.current;
+      if (!video) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error("Camera preview is unavailable");
+      }
+
       cameraStream.current = stream;
+      video.srcObject = stream;
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+      try {
+        await video.play();
+      } catch (error) {
+        if (cameraStream.current === stream) cameraStream.current = null;
+        if (video.srcObject === stream) video.srcObject = null;
+        stream.getTracks().forEach((track) => track.stop());
+        throw error;
+      }
 
-        await videoRef.current.play();
+      if (requestId !== cameraRequestId.current) {
+        if (cameraStream.current === stream) cameraStream.current = null;
+        if (video.srcObject === stream) video.srcObject = null;
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
 
       setCameraOn(true);
@@ -1144,8 +1073,10 @@ function App() {
 
       setMessage("Your world is now around you.");
     } catch (error) {
+      if (requestId !== cameraRequestId.current) return;
+
       updateStatus(
-        error.name === "NotAllowedError"
+        error?.name === "NotAllowedError"
           ? "Camera permission was denied"
           : "Could not open camera",
       );
@@ -1153,6 +1084,8 @@ function App() {
       setMessage(
         "Allow camera access in your browser settings, then try again.",
       );
+    } finally {
+      if (cameraRequest.current === requestId) cameraRequest.current = null;
     }
   }, [updateStatus]);
 
@@ -1160,7 +1093,7 @@ function App() {
     if (!cameraStream.current || !videoRef.current) {
       await startCamera();
 
-      return;
+      if (!cameraStream.current || !videoRef.current) return;
     }
 
     if (!window.isSecureContext && location.hostname !== "localhost") {
@@ -1449,6 +1382,8 @@ function App() {
 
   useEffect(() => {
     return () => {
+      cameraRequestId.current += 1;
+
       if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
 
       if (handTask.current) handTask.current.close();
@@ -1469,18 +1404,7 @@ function App() {
 
     if (game.target && api) {
       api.scene.remove(game.target);
-
-      game.target.traverse((child) => {
-        if (child.geometry) child.geometry.dispose();
-
-        if (child.material) {
-          if (Array.isArray(child.material)) {
-            child.material.forEach((material) => material.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
+      disposeObjectResources(game.target);
     }
 
     game.target = null;
@@ -1628,137 +1552,145 @@ function App() {
   };
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="#home" aria-label="MoveSync home">
-          <span className="brand-icon">m</span>
-
-          <span>
-            movesync<span className="brand-dot">.</span>
-          </span>
-        </a>
-
-        <div className="top-center">
-          <span className="live-dot" /> YOUR INTERACTIVE PLAYGROUND
-        </div>
-
-        <div className="top-right">
-          <span className="save-label">
-            <span className="tiny-dot" /> SESSION READY
-          </span>
-
-          <div className="avatar">M</div>
-        </div>
-      </header>
-
-      <section className="workspace">
-        <aside className="left-panel">
-          <div className="eyebrow">THE PLAYGROUND</div>
-
-          <h1>
-            Make a little
-            <br />
-            <em>magic.</em>
-          </h1>
-
-          <p className="intro">
-            A world that moves with you. Meet your creatures, play with objects,
-            and let your hands lead the way.
-          </p>
-
-          <div className="section-label">YOUR WORLD</div>
-
-          <div className="mode-switch">
-            <button
-              className={mode === "world" ? "mode active" : "mode"}
-              onClick={() => setMode("world")}
-            >
-              <span className="mode-icon">◈</span>
-              <span>
-                <b>Virtual world</b>
-                <small>Explore the space</small>
-              </span>
-            </button>
-
-            <button
-              className={mode === "camera" ? "mode active" : "mode"}
-              onClick={() => {
-                if (cameraOn) setMode("camera");
-                else startCamera();
-              }}
-            >
-              <span className="mode-icon">◎</span>
-              <span>
-                <b>Camera world</b>
-                <small>Play in your space</small>
-              </span>
-            </button>
+    <AppShell mode={mode} cameraOn={cameraOn} trackingOn={trackingOn}>
+      <main className="field-layout" id="playground">
+        <aside className="collection-rail" aria-label="World and companion collection">
+          <div className="rail-edition">
+            <span>FIELD JOURNAL</span>
+            <span>NO. 01</span>
           </div>
 
-          <div className="section-label creatures-heading">
-            MEET YOUR CREATURES <span>03</span>
+          <div className="rail-intro">
+            <p className="rail-overline">YOUR PRIVATE CONSERVATORY</p>
+            <h1>
+              A place to
+              <br />
+              <em>come alive.</em>
+            </h1>
+            <p>
+              A small world with room for wonder. Choose a friend and see where
+              the day goes.
+            </p>
           </div>
 
-          <div className="creature-list">
-            {CREATURES.map((creature, index) => (
+          <section className="mode-section" aria-labelledby="world-mode-title">
+            <div className="rail-section-heading">
+              <h2 id="world-mode-title">Choose a world</h2>
+              <span>01</span>
+            </div>
+
+            <div className="world-switch" role="group" aria-label="Playground mode">
               <button
-                key={creature.id}
-                className={
-                  selected === creature.id
-                    ? "creature-card selected"
-                    : "creature-card"
-                }
+                type="button"
+                className={mode === "world" ? "world-option active" : "world-option"}
+                aria-pressed={mode === "world"}
                 onClick={() => {
-                  setSelected(creature.id);
-                  setMessage(`${creature.name} says hello!`);
+                  if (cameraOn || cameraRequest.current !== null) stopCamera();
+                  setMode("world");
                 }}
               >
-                <span className={`creature-thumb creature-${creature.id}`}>
-                  <i>{["●", "◡", "▪"][index]}</i>
+                <span className="world-mark" aria-hidden="true">
+                  <i />
                 </span>
-
-                <span className="creature-info">
-                  <b>{creature.name}</b>
-                  <small>{creature.description}</small>
+                <span className="world-copy">
+                  <strong>Field</strong>
+                  <small>A world of your own</small>
                 </span>
-
-                <span className="creature-arrow">↗</span>
+                <span className="world-indicator" aria-hidden="true" />
               </button>
-            ))}
-          </div>
 
-          <div className="sidebar-note">
-            <span className="sparkle">✳</span>
-
-            <div>
-              <b>Little tip</b>
-              <p>Try pinching your thumb and index finger to pick things up.</p>
+              <button
+                type="button"
+                className={mode === "camera" ? "world-option active" : "world-option"}
+                aria-pressed={mode === "camera"}
+                onClick={() => {
+                  if (cameraOn) setMode("camera");
+                  else startCamera();
+                }}
+              >
+                <span className="camera-mark" aria-hidden="true">
+                  <i />
+                </span>
+                <span className="world-copy">
+                  <strong>In your space</strong>
+                  <small>Camera overlay</small>
+                </span>
+                <span className="world-indicator" aria-hidden="true" />
+              </button>
             </div>
-          </div>
+          </section>
+
+          <section className="resident-section" aria-labelledby="residents-title">
+            <div className="rail-section-heading">
+              <h2 id="residents-title">The residents</h2>
+              <span>{String(CREATURES.length).padStart(2, "0")}</span>
+            </div>
+            <p className="resident-intro">Choose who to bring into focus.</p>
+
+            <div className="resident-list">
+              {CREATURES.map((creature, index) => (
+                <button
+                  key={creature.id}
+                  type="button"
+                  className={
+                    selected === creature.id
+                      ? "resident-option selected"
+                      : "resident-option"
+                  }
+                  aria-pressed={selected === creature.id}
+                  onClick={() => {
+                    setSelected(creature.id);
+                    setMessage(`${creature.name} says hello!`);
+                  }}
+                >
+                  <span
+                    className={`resident-portrait portrait-${creature.id}`}
+                    aria-hidden="true"
+                  >
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                    <i />
+                  </span>
+                  <span className="resident-copy">
+                    <strong>{creature.name}</strong>
+                    <small>{creature.description}</small>
+                  </span>
+                  <span className="resident-state" aria-hidden="true">
+                    {selected === creature.id ? "In focus" : "Meet"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <p className="rail-note">
+            <span className="note-stem" aria-hidden="true" />
+            Pinch to pick up a friend. Let go to set them down.
+          </p>
         </aside>
 
-        <section className="stage-column">
+        <section className="stage-column" aria-label="Interactive playground">
           <div className="stage-heading">
             <div>
-              <div className="eyebrow">LIVE SCENE / 01</div>
+              <p className="stage-kicker">THE LIVING FIELD <span>/</span> 01</p>
               <h2>
                 {mode === "world"
-                  ? "Your little universe"
-                  : "Your camera world"}
+                  ? `${ENVIRONMENTS[environment].name} field`
+                  : "A world around you"}
               </h2>
             </div>
 
             <div className="stage-tools">
               <span className="object-count">
-                {String(objectCount).padStart(2, "0")} OBJECTS
+                <i aria-hidden="true" />
+                {String(objectCount).padStart(2, "0")} in the field
               </span>
-
               <button
-                className="icon-button"
-                title="Reset playground"
+                className="reset-action"
+                type="button"
                 onClick={clearPlayground}
               >
-                ↺
+                <span aria-hidden="true">↺</span>
+                Reset field
               </button>
             </div>
           </div>
@@ -1767,214 +1699,194 @@ function App() {
             <video
               ref={videoRef}
               className="camera-video"
+              aria-hidden="true"
               autoPlay
               muted
               playsInline
             />
-
             <div className="scene-mount" ref={mountRef} />
 
             <div className="stage-topline">
               <span className="stage-chip">
-                <i /> {mode === "camera" ? "CAMERA OVERLAY" : "WORLD MODE"}
+                <i aria-hidden="true" />
+                {mode === "camera" ? "IN YOUR SPACE" : "OPEN WORLD"}
               </span>
-              <span className="stage-coordinates">SPACE 01 — OPEN PLAY</span>
+              <span className="stage-coordinates">01 <i /> THE FIELD</span>
             </div>
 
             <div className="stage-bottomline">
-              <span className="status-pill">
-                <i className={handSeen ? "status-live" : ""} />
+              <span className="status-pill" role="status" aria-live="polite">
+                <i className={handSeen ? "status-live" : ""} aria-hidden="true" />
                 {status}
               </span>
-
-              <span className="drag-hint">
-                DRAG TO MOVE <b>↗</b>
-              </span>
+              <span className="drag-hint">Drag to guide a friend</span>
             </div>
 
             {mode === "camera" && !cameraOn && (
               <div className="camera-placeholder">
-                <span>◎</span>
-                <b>Your camera world</b>
+                <span className="camera-mark camera-mark-large" aria-hidden="true">
+                  <i />
+                </span>
+                <p className="camera-eyebrow">YOUR SPACE, REIMAGINED</p>
+                <h3>Bring the field to you.</h3>
                 <p>
-                  Turn on your camera to bring the playground into your space.
+                  Allow camera access to let your companions wander into the
+                  room around you.
                 </p>
-                <button className="primary-button" onClick={startCamera}>
+                <button
+                  className="camera-enable"
+                  type="button"
+                  onClick={startCamera}
+                >
                   Enable camera
+                  <span aria-hidden="true">↗</span>
                 </button>
               </div>
             )}
           </div>
 
           <div className="scene-caption">
-            <span className="caption-sparkle">✳</span>
-            <span>{message}</span>
-            <span className="caption-right">MADE FOR CURIOUS MINDS</span>
+            <p role="status" aria-live="polite">{message}</p>
+            <span>Move a little. Imagine a lot.</span>
           </div>
 
-          <div className="control-dock">
-            <div className="dock-group">
-              <span className="dock-label">CREATE</span>
-
+          <div className="playbar" aria-label="Playground controls">
+            <div className="place-tools" role="group" aria-label="Choose what to create">
+              <span className="playbar-label">Bring into the field</span>
               <button
-                className={
-                  activeTool === "creatures"
-                    ? "dock-button active"
-                    : "dock-button"
-                }
+                type="button"
+                className={activeTool === "creatures" ? "place-tool active" : "place-tool"}
+                aria-pressed={activeTool === "creatures"}
                 onClick={() => setActiveTool("creatures")}
               >
-                <span>♧</span> Creatures
+                <span className="place-tool-mark creature-tool-mark" aria-hidden="true" />
+                Companions
               </button>
-
               <button
-                className={
-                  activeTool === "objects"
-                    ? "dock-button active"
-                    : "dock-button"
-                }
+                type="button"
+                className={activeTool === "objects" ? "place-tool active" : "place-tool"}
+                aria-pressed={activeTool === "objects"}
                 onClick={() => setActiveTool("objects")}
               >
-                <span>◇</span> Objects
+                <span className="place-tool-mark object-tool-mark" aria-hidden="true" />
+                Playthings
               </button>
             </div>
 
-            <div className="dock-divider" />
-
-            <div className="dock-group gesture-group">
-              <span className="dock-label">INTERACTION</span>
-
-              <button
-                className="gesture-button"
-                onClick={trackingOn ? stopCamera : startHandTracking}
-                disabled={trackingLoading}
-              >
-                <span className="hand-symbol">☝</span>
-
-                <span>
-                  <b>
-                    {trackingLoading
-                      ? "Loading..."
-                      : trackingOn
-                        ? "Hand tracking on"
-                        : "Use hand gestures"}
-                  </b>
-                  <small>
-                    {trackingOn ? "Pinch to grab" : "Camera required"}
-                  </small>
-                </span>
-
-                <i className={trackingOn ? "toggle on" : "toggle"} />
-              </button>
-            </div>
-
-            <div className="dock-divider" />
+            <span className="playbar-rule" aria-hidden="true" />
 
             <button
-              className="camera-action"
+              className="gesture-action"
+              type="button"
+              onClick={trackingOn ? stopCamera : startHandTracking}
+              disabled={trackingLoading}
+              aria-pressed={trackingOn}
+            >
+              <span className="gesture-action-mark" aria-hidden="true">✳</span>
+              <span>
+                <strong>
+                  {trackingLoading
+                    ? "Preparing hands…"
+                    : trackingOn
+                      ? "Hand control on"
+                      : "Use your hands"}
+                </strong>
+                <small>{trackingOn ? "Pinch to move" : "Camera gesture control"}</small>
+              </span>
+              <i className={trackingOn ? "gesture-toggle on" : "gesture-toggle"} aria-hidden="true" />
+            </button>
+
+            <button
+              className={cameraOn ? "camera-action on" : "camera-action"}
+              type="button"
               onClick={cameraOn ? stopCamera : startCamera}
             >
-              <span>◎</span>
-              {cameraOn ? "Turn camera off" : "Turn camera on"}
-            </button>
-          </div>
-
-          <div className="mobile-create">
-            <button onClick={() => setActiveTool("creatures")}>
-              Creatures
-            </button>
-
-            <button onClick={() => setActiveTool("objects")}>Objects</button>
-
-            <button onClick={cameraOn ? stopCamera : startCamera}>
-              {cameraOn ? "Camera off" : "Camera on"}
+              <span className="camera-mark" aria-hidden="true"><i /></span>
+              {cameraOn ? "Leave camera" : "Camera view"}
             </button>
           </div>
         </section>
 
-        <aside className="right-panel">
-          <div className="right-heading">
-            <div className="eyebrow">CREATIVE TOOLS</div>
-            <span className="tool-count">01 / 02</span>
+        <aside className="studio-rail" aria-label="Field studio">
+          <div className="studio-heading">
+            <div className="studio-index">
+              <span>FIELD STUDIO</span>
+              <span>02 / 02</span>
+            </div>
+            <h2>Shape your world.</h2>
+            <p>Choose a companion, then make it feel like yours.</p>
           </div>
 
-          <div className="tool-card">
-            <div className="tool-card-top">
-              <span className="tool-icon">✳</span>
-              <span className="tool-kicker">PLAY MODE</span>
+          <section className="maker-section" aria-labelledby="maker-title">
+            <div className="maker-heading">
+              <h3 id="maker-title">
+                {activeTool === "creatures" ? "Invite a resident" : "Choose a form"}
+              </h3>
+              <span>03</span>
             </div>
 
-            <h3>
-              {activeTool === "creatures"
-                ? "Bring a friend."
-                : "Make something."}
-            </h3>
-
-            <p>
-              {activeTool === "creatures"
-                ? "Add a new character to your little world."
-                : "Drop playful shapes into the scene and move them around."}
-            </p>
-
             {activeTool === "creatures" ? (
-              <div className="add-list">
+              <div className="maker-list">
                 {CREATURES.map((creature) => (
                   <button
                     key={creature.id}
+                    className="maker-option"
+                    type="button"
                     onClick={() => addCreature(creature.id)}
+                    aria-label={`Add ${creature.name} to the field`}
                   >
-                    <span className={`mini-creature mini-${creature.id}`} />{" "}
-                    <span>{creature.name}</span>
-                    <b>+</b>
+                    <span className={`maker-symbol maker-${creature.id}`} aria-hidden="true">
+                      <i />
+                    </span>
+                    <span className="maker-copy">
+                      <strong>{creature.name}</strong>
+                      <small>{creature.type}</small>
+                    </span>
+                    <span className="maker-add" aria-hidden="true">+</span>
                   </button>
                 ))}
               </div>
             ) : (
-              <div className="shape-list">
-                <button onClick={() => addToy("sphere")}>
-                  <span className="shape-ball" />
-                  Sphere <b>+</b>
+              <div className="maker-list">
+                <button className="maker-option" type="button" onClick={() => addToy("sphere")}>
+                  <span className="maker-symbol toy-sphere" aria-hidden="true" />
+                  <span className="maker-copy"><strong>Soft sphere</strong><small>Sphere</small></span>
+                  <span className="maker-add" aria-hidden="true">+</span>
                 </button>
-
-                <button onClick={() => addToy("box")}>
-                  <span className="shape-box" />
-                  Cube <b>+</b>
+                <button className="maker-option" type="button" onClick={() => addToy("box")}>
+                  <span className="maker-symbol toy-cube" aria-hidden="true" />
+                  <span className="maker-copy"><strong>Wooden block</strong><small>Cube</small></span>
+                  <span className="maker-add" aria-hidden="true">+</span>
                 </button>
-
-                <button onClick={() => addToy("ring")}>
-                  <span className="shape-ring" />
-                  Ring <b>+</b>
+                <button className="maker-option" type="button" onClick={() => addToy("ring")}>
+                  <span className="maker-symbol toy-ring" aria-hidden="true" />
+                  <span className="maker-copy"><strong>Orbit ring</strong><small>Ring</small></span>
+                  <span className="maker-add" aria-hidden="true">+</span>
                 </button>
               </div>
             )}
+          </section>
+
+          <div className="focus-note" aria-live="polite">
+            <span className={`focus-portrait portrait-${chosen.id}`} aria-hidden="true" />
+            <span><small>IN FOCUS</small><strong>{chosen.name}</strong></span>
+            <span className="focus-type">{chosen.type}</span>
           </div>
 
-          <div className="tool-card studio-card">
-            <div className="tool-card-top">
-              <span className="tool-icon">✳</span>
-
-              <span className="tool-kicker">CREATIVE STUDIO</span>
+          <section className="finish-section" aria-labelledby="finish-title">
+            <div className="section-heading">
+              <div>
+                <span className="studio-kicker">FINISHING TOUCHES</span>
+                <h3 id="finish-title">Make it yours</h3>
+              </div>
+              <span className="section-number">02</span>
             </div>
 
-            <h3>Make it yours.</h3>
-
-            <p>Change your creature, plaything and world appearance.</p>
-
-            <label className="studio-field">
-              <span>CREATURE / TOY COLOUR</span>
-
-              <input
-                type="color"
-
-                value={studioColor}
-
-                onChange={(event) => setStudioColor(event.target.value)}
-
-                aria-label="Choose creature and toy colour"
-              />
-            </label>
-
-            <div className="studio-swatches">
+            <div className="palette-heading">
+              <span>Colour palette</span>
+              <span>{studioColor.toUpperCase()}</span>
+            </div>
+            <div className="palette-row">
               {[
                 "#91d8bd",
                 "#f0b5c4",
@@ -1985,203 +1897,160 @@ function App() {
               ].map((color) => (
                 <button
                   key={color}
-
                   type="button"
-
-                  className={
-                    studioColor === color
-                      ? "studio-swatch active"
-                      : "studio-swatch"
-                  }
-
+                  className={studioColor === color ? "palette-swatch active" : "palette-swatch"}
                   style={{ backgroundColor: color }}
-
                   onClick={() => setStudioColor(color)}
-
-                  aria-label={"Set colour " + color}
-
+                  aria-label={`Set colour ${color}`}
+                  aria-pressed={studioColor === color}
                   title={color}
                 />
               ))}
+              <label className="custom-swatch" title="Choose a custom colour">
+                <input
+                  type="color"
+                  value={studioColor}
+                  onChange={(event) => setStudioColor(event.target.value)}
+                  aria-label="Choose a custom creature and toy colour"
+                />
+                <span aria-hidden="true">+</span>
+              </label>
             </div>
 
-            <label className="studio-field studio-range">
-              <span>LATEST TOY SIZE</span>
-
-              <b>{studioScale.toFixed(2)}×</b>
-
+            <label className="scale-control">
+              <span className="scale-heading">
+                <span>Next plaything scale</span>
+                <strong>{studioScale.toFixed(2)}×</strong>
+              </span>
               <input
                 type="range"
-
                 min="0.65"
-
                 max="1.6"
-
                 step="0.05"
-
                 value={studioScale}
-
                 onChange={(event) => setStudioScale(Number(event.target.value))}
+                aria-label="Next plaything scale"
               />
             </label>
 
-            <div className="studio-field">
-              <span>WORLD ENVIRONMENT</span>
-
-              <div className="environment-options">
+            <div className="environment-control">
+              <div className="palette-heading">
+                <span>Field atmosphere</span>
+                <span>LIGHT / 03</span>
+              </div>
+              <div className="environment-list" role="group" aria-label="Choose field atmosphere">
                 {Object.entries(ENVIRONMENTS).map(([key, preset]) => (
                   <button
                     key={key}
-
                     type="button"
-
-                    className={
-                      environment === key
-                        ? "environment-button active"
-                        : "environment-button"
-                    }
-
+                    className={environment === key ? "environment-choice active" : "environment-choice"}
                     onClick={() => setEnvironment(key)}
+                    aria-pressed={environment === key}
                   >
-                    {preset.name}
+                    <span className={`environment-tone tone-${key}`} aria-hidden="true" />
+                    <span>{preset.name}</span>
                   </button>
                 ))}
               </div>
             </div>
-          </div>
+          </section>
 
-          <div className="tool-card gesture-card">
-            <div className="tool-card-top">
-              <span className="tool-icon hand-card-icon">☝</span>
-              <span className="tool-kicker">NATURAL CONTROL</span>
+          <section className="gesture-guide" aria-labelledby="gesture-title">
+            <div className="guide-heading">
+              <span className="studio-kicker">NATURAL CONTROL</span>
+              <span className={trackingOn ? "tracking-indicator active" : "tracking-indicator"}>
+                <i aria-hidden="true" />
+                {trackingLoading
+                  ? "LOADING"
+                  : trackingOn
+                    ? "LIVE"
+                    : cameraOn
+                      ? "READY"
+                      : "CAMERA OFF"}
+              </span>
             </div>
-
-            <h3>Move with a pinch.</h3>
-
-            <p>
-              Your hands become the controller. No extra hardware, no
-              complicated setup.
-            </p>
-
-            <div className="gesture-steps">
-              <div>
-                <span>01</span>
-                <i>☝</i>
-                <p>Show your hand</p>
-              </div>
-
-              <div>
-                <span>02</span>
-                <i>⌁</i>
-                <p>Pinch to grab</p>
-              </div>
-
-              <div>
-                <span>03</span>
-                <i>✳</i>
-                <p>Move and release</p>
-              </div>
-            </div>
-
+            <h3 id="gesture-title">Reach in, pick up.</h3>
+            <p>Pinch thumb and finger to lift a friend. Move your hand, then release.</p>
             <button
-              className="outline-button"
+              className="tracking-action"
+              type="button"
               onClick={trackingOn ? stopCamera : startHandTracking}
+              disabled={trackingLoading}
+              aria-pressed={trackingOn}
             >
-              {trackingOn ? "Stop hand control" : "Try hand control"}{" "}
-              <span>↗</span>
+              {trackingLoading
+                ? "Preparing hand control…"
+                : trackingOn
+                  ? "Turn hand control off"
+                  : "Try hand control"}
+              <span aria-hidden="true">↗</span>
             </button>
-          </div>
+          </section>
 
-          <div className="tool-card star-catcher-card">
-            <div className="tool-card-top">
-              <span className="tool-icon">✦</span>
-
-              <span className="tool-kicker">MINI GAME / 01</span>
+          <section className="star-field" aria-labelledby="star-title">
+            <div className="star-heading">
+              <span className="star-emblem" aria-hidden="true">✦</span>
+              <span className="studio-kicker">A SMALL GAME IN THE FIELD</span>
             </div>
+            <h3 id="star-title">Star Catcher</h3>
+            <p>Guide a friend into the light. How many stars can you find?</p>
 
-            <h3>Star Catcher.</h3>
-
-            <p>
-              Guide your creatures and toys into floating stars. Collect as many
-              as you can before time runs out.
-            </p>
-
-            <div className="star-game-stats">
+            <div className="star-stats">
+              <div><span>Stars</span><strong>{gameScore}</strong></div>
               <div>
-                <span>STARS</span>
-
-                <strong>{gameScore}</strong>
+                <span>Time</span>
+                <strong className={gameTime <= 10 ? "star-time-warning" : ""}>{gameTime}<small>s</small></strong>
               </div>
-
-              <div>
-                <span>TIME LEFT</span>
-
-                <strong className={gameTime <= 10 ? "star-time-warning" : ""}>
-                  {gameTime}s
-                </strong>
+              <div
+                className="star-progress"
+                role="progressbar"
+                aria-label="Star Catcher time remaining"
+                aria-valuemin="0"
+                aria-valuemax="60"
+                aria-valuenow={gameTime}
+              >
+                <span style={{ width: `${(gameTime / 60) * 100}%` }} />
               </div>
-            </div>
-
-            <div className="star-game-progress">
-              <span style={{ width: ((60 - gameTime) / 60) * 100 + "%" }} />
             </div>
 
             {gameStatus === "playing" ? (
-              <button className="star-game-primary" onClick={pauseStarCatcher}>
-                Pause game
+              <button className="star-action" type="button" onClick={pauseStarCatcher}>
+                Pause the game <span aria-hidden="true">Ⅱ</span>
               </button>
             ) : gameStatus === "paused" ? (
-              <button className="star-game-primary" onClick={pauseStarCatcher}>
-                Resume game
+              <button className="star-action" type="button" onClick={pauseStarCatcher}>
+                Resume the game <span aria-hidden="true">↗</span>
               </button>
             ) : (
-              <button className="star-game-primary" onClick={startStarCatcher}>
-                {gameStatus === "finished"
-                  ? "Play again"
-                  : "Start Star Catcher"}
+              <button className="star-action" type="button" onClick={startStarCatcher}>
+                {gameStatus === "finished" ? "Play another round" : "Begin Star Catcher"}
+                <span aria-hidden="true">↗</span>
               </button>
             )}
 
             {gameStatus !== "idle" && (
-              <button className="star-game-reset" onClick={resetStarCatcher}>
-                Reset game
+              <button className="star-reset" type="button" onClick={resetStarCatcher}>
+                Reset round
               </button>
             )}
-
-            <div className="star-game-hint">
+            <p className="star-hint">
               {gameStatus === "playing"
-                ? "Move anything in the playground into the glowing star."
+                ? "Move anything in the field into the glowing star."
                 : gameStatus === "paused"
                   ? "Your game is paused."
                   : gameStatus === "finished"
-                    ? "Final score: " + gameScore + " stars."
-                    : "60 seconds. Every creature and toy can collect a star."}
-            </div>
-          </div>
-
-          <div className="selected-card">
-            <div className="selected-label">CURRENTLY SELECTED</div>
-
-            <div className="selected-row">
-              <span className={`selected-orb orb-${chosen.id}`} />
-              <div>
-                <b>{chosen.name}</b>
-                <small>{chosen.type} · Your companion</small>
-              </div>
-              <span className="selected-check">✓</span>
-            </div>
-          </div>
+                    ? `You found ${gameScore} ${gameScore === 1 ? "star" : "stars"}.`
+                    : "A gentle challenge. Every companion and plaything can help."}
+            </p>
+          </section>
         </aside>
-      </section>
+      </main>
 
-      <footer className="footer">
-        <span>© 2026 MOVESYNC STUDIO</span>
-        <span>MOVE A LITTLE. IMAGINE A LOT.</span>
-        <span>
-          BUILT FOR PLAY <b>✳</b>
-        </span>
+      <footer className="field-footer">
+        <span>MoveSync <i>—</i> The Living Field</span>
+        <span>Made for curious minds</span>
       </footer>
-    </main>
+    </AppShell>
   );
 }
 
