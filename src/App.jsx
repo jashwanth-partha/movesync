@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
 import AppShell from "./app/AppShell";
+import ExperienceScreen from "./app/ExperienceScreen";
 import FieldOverlay from "./app/FieldOverlay";
 import {
   CREATURES,
@@ -20,6 +21,22 @@ import {
   applyFieldEnvironment,
   createFieldEnvironment,
 } from "./features/playground/scene/createFieldEnvironment";
+
+const EXPERIENCE_IDS = [
+  "home",
+  "world",
+  "games",
+  "gestures",
+  "studio",
+  "companion",
+];
+
+function getExperienceFromHash() {
+  const route = window.location.hash.slice(1);
+
+  if (route === "playground") return "world";
+  return EXPERIENCE_IDS.includes(route) ? route : "home";
+}
 
 function App() {
   // STAR_CATCHER_GAME_LAYER
@@ -91,6 +108,33 @@ function App() {
   const [studioScale, setStudioScale] = useState(1);
 
   const [environment, setEnvironment] = useState("meadow");
+
+  const [experience, setExperience] = useState(getExperienceFromHash);
+
+  useEffect(() => {
+    const syncExperience = () => setExperience(getExperienceFromHash());
+    const initialRoute = window.location.hash.slice(1);
+
+    if (
+      !EXPERIENCE_IDS.includes(initialRoute) &&
+      initialRoute !== "playground"
+    ) {
+      window.history.replaceState(null, "", "#home");
+    }
+
+    window.addEventListener("hashchange", syncExperience);
+    return () => window.removeEventListener("hashchange", syncExperience);
+  }, []);
+
+  const navigateExperience = useCallback((nextExperience) => {
+    if (!EXPERIENCE_IDS.includes(nextExperience)) return;
+
+    if (window.location.hash === `#${nextExperience}`) {
+      setExperience(nextExperience);
+    } else {
+      window.location.hash = nextExperience;
+    }
+  }, []);
 
   const updateStatus = useCallback((value) => {
     setStatus((old) => (old === value ? old : value));
@@ -1013,6 +1057,7 @@ function App() {
 
   const stopCamera = useCallback(() => {
     cameraRequestId.current += 1;
+    cameraRequest.current = null;
     trackingRequestId.current += 1;
 
     if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
@@ -1649,9 +1694,54 @@ function App() {
     setMessage("Star Catcher is ready. Start when you are!");
   };
 
+  useEffect(() => {
+    if (experience === "world") return;
+
+    if (
+      cameraStream.current ||
+      cameraRequest.current !== null ||
+      handTask.current ||
+      trackingFrame.current ||
+      cameraOn ||
+      trackingOn ||
+      mode === "camera"
+    ) {
+      stopCamera();
+    }
+
+    if (gameRef.current.active) {
+      gameRef.current.active = false;
+      gameRef.current.paused = true;
+      setGameStatus("paused");
+      setMessage("Star Catcher paused while you explore elsewhere.");
+    }
+  }, [cameraOn, experience, mode, stopCamera, trackingOn]);
+
+  const launchStarCatcherFromHub = () => {
+    setActivePanel("game");
+    navigateExperience("world");
+
+    if (gameRef.current.paused) {
+      pauseStarCatcher();
+    } else if (!gameRef.current.active) {
+      startStarCatcher();
+    }
+  };
+
+  const startGesturesFromHub = () => {
+    setActivePanel(null);
+    navigateExperience("world");
+    void startHandTracking();
+  };
+
+  const openStudioFromHub = () => {
+    setActivePanel("studio");
+    navigateExperience("world");
+  };
+
   return (
     <AppShell
-      environmentName={ENVIRONMENTS[environment].name}
+      experience={experience}
       mode={mode}
       cameraOn={cameraOn}
       cameraPending={cameraRequest.current !== null}
@@ -1662,6 +1752,7 @@ function App() {
       onTrackingToggle={toggleHandTracking}
     >
       <FieldOverlay
+        previewMode={experience !== "world"}
         mode={mode}
         cameraOn={cameraOn}
         trackingOn={trackingOn}
@@ -1693,6 +1784,14 @@ function App() {
         clearPlayground={clearPlayground}
         cameraVideoRef={videoRef}
         sceneMountRef={mountRef}
+      />
+      <ExperienceScreen
+        experience={experience}
+        gameStatus={gameStatus}
+        gameScore={gameScore}
+        onLaunchGame={launchStarCatcherFromHub}
+        onStartGestures={startGesturesFromHub}
+        onOpenStudio={openStudioFromHub}
       />
     </AppShell>
   );

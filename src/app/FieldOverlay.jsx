@@ -77,6 +77,7 @@ function FormMark({ type }) {
 }
 
 function FieldOverlay({
+  previewMode = false,
   mode,
   cameraOn,
   trackingOn,
@@ -128,7 +129,13 @@ function FieldOverlay({
   };
 
   return (
-    <main className="field-layout" id="playground">
+    <div
+      className={`field-layout ${previewMode ? "world-preview" : ""}`}
+      id="playground"
+      aria-hidden={previewMode ? "true" : undefined}
+      inert={previewMode}
+      role={previewMode ? "presentation" : "main"}
+    >
       <section
         className={`stage ${mode === "camera" ? "camera-stage" : ""}`}
         aria-label="Interactive playground"
@@ -419,7 +426,7 @@ function FieldOverlay({
       <div className="camera-mode-label" aria-hidden="true">
         {mode === "camera" ? "IN YOUR SPACE" : "WORLD MODE"}
       </div>
-    </main>
+    </div>
   );
 }
 
