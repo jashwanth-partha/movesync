@@ -70,18 +70,25 @@ export function makeCreature(type, color) {
     parent.add(mesh);
     return mesh;
   };
+  const eyes = [];
+  const addEye = (x, y, z, whiteScale, pupilScale, pupilOffset) => {
+    const whiteEye = sphere(x, y, z, ...whiteScale, white);
+    const pupil = sphere(x, y, z + pupilOffset, ...pupilScale, dark);
+    eyes.push(whiteEye, pupil);
+    return { whiteEye, pupil };
+  };
 
   if (type === "Blob") {
-    sphere(0, 0.78, 0, 0.68, 0.7, 0.57, material);
-    sphere(-0.22, 0.92, 0.51, 0.09, 0.12, 0.07, white);
-    sphere(0.22, 0.92, 0.51, 0.09, 0.12, 0.07, white);
-    sphere(-0.22, 0.92, 0.575, 0.045, 0.065, 0.035, dark);
-    sphere(0.22, 0.92, 0.575, 0.045, 0.065, 0.035, dark);
+    const body = sphere(0, 0.78, 0, 0.68, 0.7, 0.57, material);
+    body.userData.baseScaleY = body.scale.y;
+    addEye(-0.22, 0.92, 0.51, [0.09, 0.12, 0.07], [0.045, 0.065, 0.035], 0.065);
+    addEye(0.22, 0.92, 0.51, [0.09, 0.12, 0.07], [0.045, 0.065, 0.035], 0.065);
     sphere(-0.39, 0.7, 0.49, 0.08, 0.045, 0.025, pink);
     sphere(0.39, 0.7, 0.49, 0.08, 0.045, 0.025, pink);
     sphere(0, 0.69, 0.57, 0.11, 0.045, 0.035, pink);
     sphere(-0.48, 0.25, 0, 0.18, 0.22, 0.2, material);
     sphere(0.48, 0.25, 0, 0.18, 0.22, 0.2, material);
+    root.userData.body = body;
   } else if (type === "Bunny") {
     sphere(0, 0.63, 0, 0.57, 0.55, 0.5, material);
     const leftEar = sphere(-0.28, 1.38, 0, 0.16, 0.52, 0.15, material);
@@ -92,10 +99,8 @@ export function makeCreature(type, color) {
     rightEar.userData.baseRotationZ = rightEar.rotation.z;
     sphere(-0.28, 1.38, 0.12, 0.075, 0.34, 0.055, pink);
     sphere(0.28, 1.38, 0.12, 0.075, 0.34, 0.055, pink);
-    sphere(-0.19, 0.77, 0.43, 0.075, 0.095, 0.06, white);
-    sphere(0.19, 0.77, 0.43, 0.075, 0.095, 0.06, white);
-    sphere(-0.19, 0.77, 0.49, 0.038, 0.055, 0.025, dark);
-    sphere(0.19, 0.77, 0.49, 0.038, 0.055, 0.025, dark);
+    addEye(-0.19, 0.77, 0.43, [0.075, 0.095, 0.06], [0.038, 0.055, 0.025], 0.06);
+    addEye(0.19, 0.77, 0.43, [0.075, 0.095, 0.06], [0.038, 0.055, 0.025], 0.06);
     sphere(0, 0.56, 0.49, 0.085, 0.065, 0.045, pink);
     sphere(0, 0.12, -0.36, 0.2, 0.2, 0.2, white);
     root.userData.ears = [leftEar, rightEar];
@@ -108,17 +113,19 @@ export function makeCreature(type, color) {
     body.castShadow = true;
     body.receiveShadow = true;
     root.add(body);
-    sphere(-0.2, 0.86, 0.38, 0.085, 0.11, 0.04, white);
-    sphere(0.2, 0.86, 0.38, 0.085, 0.11, 0.04, white);
-    sphere(-0.2, 0.86, 0.415, 0.04, 0.06, 0.025, dark);
-    sphere(0.2, 0.86, 0.415, 0.04, 0.06, 0.025, dark);
+    addEye(-0.2, 0.86, 0.38, [0.085, 0.11, 0.04], [0.04, 0.06, 0.025], 0.035);
+    addEye(0.2, 0.86, 0.38, [0.085, 0.11, 0.04], [0.04, 0.06, 0.025], 0.035);
     const antenna = new THREE.Mesh(
       new THREE.CylinderGeometry(0.025, 0.025, 0.28, 8),
       dark,
     );
     antenna.position.set(0, 1.35, 0);
     root.add(antenna);
-    sphere(0, 1.52, 0, 0.09, 0.09, 0.09, pink);
+    const antennaLight = sphere(0, 1.52, 0, 0.09, 0.09, 0.09, pink);
+    antenna.userData.baseRotationZ = antenna.rotation.z;
+    antennaLight.userData.baseScale = antennaLight.scale.x;
+    root.userData.antenna = antenna;
+    root.userData.antennaLight = antennaLight;
     sphere(-0.57, 0.74, 0, 0.12, 0.3, 0.12, dark);
     sphere(0.57, 0.74, 0, 0.12, 0.3, 0.12, dark);
     sphere(-0.25, 0.18, 0, 0.15, 0.18, 0.16, dark);
@@ -127,6 +134,10 @@ export function makeCreature(type, color) {
 
   root.userData.kind = "creature";
   root.userData.baseY = 0;
+  root.userData.eyes = eyes;
+  eyes.forEach((eye) => {
+    eye.userData.baseScaleY = eye.scale.y;
+  });
   return root;
 }
 

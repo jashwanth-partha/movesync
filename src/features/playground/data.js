@@ -72,7 +72,7 @@ export const ENVIRONMENTS = {
 export const CREATURES = [
   {
     id: "blob",
-    name: "Blobby",
+    name: "Piku",
     type: "Blob",
     color: 0x91d8bd,
     description: "Curious · playful",
@@ -86,7 +86,7 @@ export const CREATURES = [
   },
   {
     id: "bunny",
-    name: "Hop",
+    name: "Tiku",
     type: "Bunny",
     color: 0xf0b5c4,
     description: "Bouncy · bright",
@@ -100,7 +100,7 @@ export const CREATURES = [
   },
   {
     id: "bot",
-    name: "Pixel",
+    name: "Miku",
     type: "Robot",
     color: 0xf2c879,
     description: "Calm · observant",

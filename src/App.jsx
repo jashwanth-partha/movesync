@@ -623,6 +623,29 @@ function App() {
               : 1 + Math.sin(elapsed * 2.4 + phase) * 0.035;
           }
 
+          if (data.body) {
+            const idleSquash = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 2.4 + phase) * 0.012;
+            const reactionSquash =
+              !reducedMotion.matches && data.reactionUntil > now
+                ? (0.5 + Math.sin(elapsed * 15) * 0.5) * 0.035
+                : 0;
+            data.body.scale.y =
+              data.body.userData.baseScaleY * (1 + idleSquash - reactionSquash);
+          }
+
+          if (data.eyes) {
+            const blinkCycle = (elapsed * 0.65 + phase) % 5.2;
+            const blink =
+              !reducedMotion.matches && blinkCycle < 0.16
+                ? Math.sin((blinkCycle / 0.16) * Math.PI)
+                : 0;
+            data.eyes.forEach((eye) => {
+              eye.scale.y = eye.userData.baseScaleY * (1 - blink * 0.88);
+            });
+          }
+
           // Temporary excitement reaction
 
           if (!reducedMotion.matches && data.reactionUntil > now) {
@@ -640,13 +663,35 @@ function App() {
 
             object.scale.z += (1 - object.scale.z) * delta * 5;
           }
-          if (data.ears && !reducedMotion.matches) {
+          if (data.ears) {
+            const reactionFlick =
+              !reducedMotion.matches && data.reactionUntil > now
+                ? Math.sin(elapsed * 12) * 0.025
+                : 0;
             data.ears.forEach((ear, index) => {
               const direction = index === 0 ? -1 : 1;
               ear.rotation.z =
                 ear.userData.baseRotationZ +
-                Math.sin(elapsed * speed * 2 + phase) * 0.045 * direction;
+                (reducedMotion.matches
+                  ? 0
+                  : Math.sin(elapsed * speed * 2 + phase) * 0.045 * direction +
+                    reactionFlick);
             });
+          }
+
+          if (data.antenna && data.antennaLight) {
+            const reactionPulse =
+              !reducedMotion.matches && data.reactionUntil > now ? 0.035 : 0;
+            data.antenna.rotation.z = reducedMotion.matches
+              ? data.antenna.userData.baseRotationZ
+              : data.antenna.userData.baseRotationZ +
+                Math.sin(elapsed * 1.1 + phase) * 0.025;
+            const lightPulse = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 1.8 + phase) * 0.035 + reactionPulse;
+            data.antennaLight.scale.setScalar(
+              data.antennaLight.userData.baseScale * (1 + lightPulse),
+            );
           }
         } else if (data.kind === "toy") {
           // Gravity and floor bounce
