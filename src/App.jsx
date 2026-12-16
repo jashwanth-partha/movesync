@@ -18,6 +18,12 @@ import {
   makeToy,
 } from "./features/playground/scene/actors";
 import {
+  createDefaultLivingWorld,
+  createLivingWorldObjectId,
+  loadLivingWorld,
+  saveLivingWorld,
+} from "./features/playground/persistence.mjs";
+import {
   applyFieldEnvironment,
   createFieldEnvironment,
 } from "./features/playground/scene/createFieldEnvironment";
@@ -38,8 +44,111 @@ function getExperienceFromHash() {
   return EXPERIENCE_IDS.includes(route) ? route : "home";
 }
 
+function createSceneObject(worldObject, withMotion = false) {
+  const color = Number.parseInt(worldObject.color.slice(1), 16);
+  const object =
+    worldObject.kind === "creature"
+      ? makeCreature(
+          CREATURES.find((creature) => creature.id === worldObject.creatureId).type,
+          color,
+        )
+      : makeToy(color, worldObject.shape);
+
+  object.userData.worldId = worldObject.id;
+  object.userData.phase = Math.random() * Math.PI * 2;
+
+  if (worldObject.kind === "creature") {
+    const creature = CREATURES.find(
+      (item) => item.id === worldObject.creatureId,
+    );
+    object.position.set(worldObject.position.x, 0, worldObject.position.z);
+    object.userData.name = creature.name;
+    object.userData.creatureId = creature.id;
+    object.userData.personality = creature.personality;
+    object.userData.homeX = worldObject.position.x;
+    object.userData.homeZ = worldObject.position.z;
+    object.userData.jumpVelocity = 0;
+    object.userData.jumpHeight = 0;
+    object.userData.reactionUntil = 0;
+    return object;
+  }
+
+  object.position.set(worldObject.position.x, 0.4, worldObject.position.z);
+  object.scale.setScalar(worldObject.scale);
+  object.userData.shape = worldObject.shape;
+  object.userData.vx = withMotion ? (Math.random() - 0.5) * 1.8 : 0;
+  object.userData.vy = withMotion ? 1.4 + Math.random() * 1.2 : 0;
+  object.userData.vz = withMotion ? (Math.random() - 0.5) * 1.8 : 0;
+  object.userData.bounce = 0.58;
+  object.userData.radius = worldObject.shape === "ring" ? 0.42 : 0.38;
+  object.userData.reactionUntil = 0;
+  return object;
+}
+
+function getObjectColor(object) {
+  let color = null;
+  object.traverse((child) => {
+    if (color || !child.isMesh) return;
+
+    const materials = Array.isArray(child.material)
+      ? child.material
+      : [child.material];
+    const tintMaterial = materials.find(
+      (material) => material?.userData?.studioTint,
+    );
+    if (tintMaterial) color = `#${tintMaterial.color.getHexString()}`;
+  });
+  return color;
+}
+
+function captureLivingWorld(api, preferences) {
+  const objects = api.objects.map((object) => {
+    const color = getObjectColor(object);
+    const position =
+      object.userData.kind === "creature"
+        ? {
+            x: object.userData.homeX,
+            y: 0,
+            z: object.userData.homeZ,
+          }
+        : {
+            x: object.position.x,
+            y: 0.4,
+            z: object.position.z,
+          };
+
+    if (object.userData.kind === "creature") {
+      const creature = CREATURES.find(
+        (item) => item.id === object.userData.creatureId,
+      );
+      return {
+        id: object.userData.worldId,
+        kind: "creature",
+        creatureId: creature.id,
+        name: creature.name,
+        modelType: creature.type,
+        color,
+        position,
+      };
+    }
+
+    return {
+      id: object.userData.worldId,
+      kind: "toy",
+      shape: object.userData.shape,
+      color,
+      scale: object.scale.x,
+      position,
+    };
+  });
+
+  return { ...preferences, objects };
+}
+
 function App() {
   // STAR_CATCHER_GAME_LAYER
+
+  const [loadedWorld] = useState(loadLivingWorld);
 
   const [gameStatus, setGameStatus] = useState("idle");
 
@@ -64,6 +173,14 @@ function App() {
   const videoRef = useRef(null);
 
   const sceneApi = useRef(null);
+
+  const sceneReadyRef = useRef(false);
+
+  const saveTimer = useRef(null);
+
+  const worldPreferences = useRef(null);
+
+  const persistenceWritable = useRef(loadedWorld.canSave);
 
   const handTask = useRef(null);
 
@@ -93,23 +210,82 @@ function App() {
 
   const [status, setStatus] = useState("Ready to play");
 
-  const [selected, setSelected] = useState("blob");
+  const [selected, setSelected] = useState(loadedWorld.world.selected);
 
   const [activePanel, setActivePanel] = useState(null);
 
   const [message, setMessage] = useState("Your little world is waiting.");
 
-  const [objectCount, setObjectCount] = useState(3);
+  const [objectCount, setObjectCount] = useState(
+    loadedWorld.world.objects.length,
+  );
 
   const [handSeen, setHandSeen] = useState(false);
 
-  const [studioColor, setStudioColor] = useState("#91d8bd");
+  const [studioColor, setStudioColor] = useState(
+    loadedWorld.world.studioColor,
+  );
 
-  const [studioScale, setStudioScale] = useState(1);
+  const [studioScale, setStudioScale] = useState(loadedWorld.world.studioScale);
 
-  const [environment, setEnvironment] = useState("meadow");
+  const [environment, setEnvironment] = useState(loadedWorld.world.environment);
 
   const [experience, setExperience] = useState(getExperienceFromHash);
+
+  const [sceneReady, setSceneReady] = useState(false);
+
+  const [persistenceNotice, setPersistenceNotice] = useState(
+    loadedWorld.notice,
+  );
+
+  worldPreferences.current = {
+    environment,
+    selected,
+    studioColor,
+    studioScale,
+  };
+
+  const flushWorldSave = useCallback(() => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+
+    if (!persistenceWritable.current || !sceneReadyRef.current) return;
+
+    const api = sceneApi.current;
+    if (!api) return;
+
+    [pointerDrag.current?.target, handDrag.current?.target].forEach((object) => {
+      if (object?.userData.kind === "creature") {
+        object.userData.homeX = object.position.x;
+        object.userData.homeZ = object.position.z;
+      }
+    });
+
+    const result = saveLivingWorld(
+      captureLivingWorld(api, worldPreferences.current),
+    );
+    setPersistenceNotice(result.saved ? null : result.error);
+  }, []);
+
+  const queueWorldSave = useCallback(() => {
+    if (!persistenceWritable.current || !sceneReadyRef.current) return;
+
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      flushWorldSave();
+    }, 250);
+  }, [flushWorldSave]);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", flushWorldSave);
+    return () => {
+      window.removeEventListener("pagehide", flushWorldSave);
+      flushWorldSave();
+    };
+  }, [flushWorldSave]);
 
   useEffect(() => {
     const syncExperience = () => setExperience(getExperienceFromHash());
@@ -151,34 +327,21 @@ function App() {
     }
 
     const creature = CREATURES.find((item) => item.id === id) || CREATURES[0];
-
-    const group = makeCreature(creature.type, creature.color);
-
     const index = api.objects.length;
-
-    group.position.set(
-      ((index % 5) - 1) * 1.35,
-      0,
-      -Math.floor(index / 5) * 1.1,
-    );
-
-    group.userData.phase = Math.random() * Math.PI * 2;
-
-    group.userData.name = creature.name;
-
-    group.userData.creatureId = id;
-
-    group.userData.personality = creature.personality;
-
-    group.userData.homeX = group.position.x;
-
-    group.userData.homeZ = group.position.z;
-
-    group.userData.jumpVelocity = 0;
-
-    group.userData.jumpHeight = 0;
-
-    group.userData.reactionUntil = 0;
+    const worldObject = {
+      id: createLivingWorldObjectId("resident"),
+      kind: "creature",
+      creatureId: creature.id,
+      name: creature.name,
+      modelType: creature.type,
+      color: worldPreferences.current.studioColor,
+      position: {
+        x: ((index % 5) - 1) * 1.35,
+        y: 0,
+        z: Math.max(-3.5, -Math.floor(index / 5) * 1.1),
+      },
+    };
+    const group = createSceneObject(worldObject);
 
     api.scene.add(group);
 
@@ -189,7 +352,8 @@ function App() {
     setSelected(id);
 
     setMessage(`${creature.name} joined your world!`);
-  }, []);
+    queueWorldSave();
+  }, [queueWorldSave]);
 
   const addToy = useCallback((shape) => {
     const api = sceneApi.current;
@@ -201,29 +365,21 @@ function App() {
       return;
     }
 
-    const colors = [0xf3a88e, 0x91b9e7, 0xe7c67e, 0xb6a0e0];
-
-    const toy = makeToy(colors[api.objects.length % colors.length], shape);
-
-    toy.position.set(
-      (Math.random() - 0.5) * 4.8,
-      0.45,
-      (Math.random() - 0.5) * 2.8,
+    const toy = createSceneObject(
+      {
+        id: createLivingWorldObjectId("toy"),
+        kind: "toy",
+        shape,
+        color: worldPreferences.current.studioColor,
+        scale: worldPreferences.current.studioScale,
+        position: {
+          x: (Math.random() - 0.5) * 4.8,
+          y: 0.4,
+          z: (Math.random() - 0.5) * 2.8,
+        },
+      },
+      true,
     );
-
-    toy.userData.phase = Math.random() * 5;
-
-    toy.userData.vx = (Math.random() - 0.5) * 1.8;
-
-    toy.userData.vy = 1.4 + Math.random() * 1.2;
-
-    toy.userData.vz = (Math.random() - 0.5) * 1.8;
-
-    toy.userData.bounce = 0.58;
-
-    toy.userData.radius = shape === "ring" ? 0.42 : 0.38;
-
-    toy.userData.reactionUntil = 0;
 
     api.scene.add(toy);
 
@@ -232,18 +388,29 @@ function App() {
     setObjectCount(api.objects.length);
 
     setMessage("A new plaything appeared.");
-  }, []);
+    queueWorldSave();
+  }, [queueWorldSave]);
 
-  const clearPlayground = useCallback(() => {
+  const resetLivingWorld = useCallback(() => {
     const api = sceneApi.current;
 
     if (!api) return;
+
+    if (
+      !window.confirm(
+        "Reset the Living World? This removes its characters and toys and restores the default environment. This cannot be undone.",
+      )
+    ) {
+      return;
+    }
 
     pointerDrag.current = null;
 
     handDrag.current = null;
 
     if (api.selectionHalo) api.selectionHalo.visible = false;
+
+    resetStarCatcher();
 
     api.objects.forEach((object) => {
       api.scene.remove(object);
@@ -252,21 +419,36 @@ function App() {
 
     api.objects.length = 0;
 
-    setObjectCount(0);
+    const defaults = createDefaultLivingWorld();
+    defaults.objects.forEach((worldObject) => {
+      const object = createSceneObject(worldObject);
+      api.scene.add(object);
+      api.objects.push(object);
+    });
 
-    setMessage("A fresh canvas. Make something wonderful.");
-  }, []);
+    setEnvironment(defaults.environment);
+    setSelected(defaults.selected);
+    setStudioColor(defaults.studioColor);
+    setStudioScale(defaults.studioScale);
+    setObjectCount(api.objects.length);
+    setMessage("The Living World has been reset to its defaults.");
+    setPersistenceNotice(null);
+    persistenceWritable.current = true;
+    queueWorldSave();
+  }, [queueWorldSave]);
 
   useEffect(() => {
     const host = mountRef.current;
 
     if (!host) return;
 
+    const initialPreset =
+      ENVIRONMENTS[loadedWorld.world.environment] || ENVIRONMENTS.meadow;
     const scene = new THREE.Scene();
 
     scene.background =
       mode === "world"
-        ? new THREE.Color(ENVIRONMENTS.meadow.background)
+        ? new THREE.Color(initialPreset.background)
         : null;
 
     const camera = new THREE.PerspectiveCamera(
@@ -305,7 +487,7 @@ function App() {
     renderer.shadowMap.type = THREE.PCFShadowMap;
 
     renderer.setClearColor(
-      ENVIRONMENTS.meadow.background,
+      initialPreset.background,
       mode === "world" ? 1 : 0,
     );
 
@@ -316,7 +498,7 @@ function App() {
 
     host.appendChild(renderer.domElement);
 
-    const field = createFieldEnvironment(scene, ENVIRONMENTS.meadow);
+    const field = createFieldEnvironment(scene, initialPreset);
     const { floor } = field;
 
     const handCursor = new THREE.Group();
@@ -399,7 +581,17 @@ function App() {
       selectionHalo,
     };
 
+    loadedWorld.world.objects.forEach((worldObject) => {
+      const object = createSceneObject(worldObject);
+      scene.add(object);
+      objects.push(object);
+    });
+
+    api.selectedCreatureId = loadedWorld.world.selected;
     sceneApi.current = api;
+    sceneReadyRef.current = true;
+    setSceneReady(true);
+    setObjectCount(objects.length);
 
     const raycaster = new THREE.Raycaster();
 
@@ -489,10 +681,16 @@ function App() {
 
     const onPointerUp = () => {
       if (pointerDrag.current) {
+        const target = pointerDrag.current.target;
+        if (target.userData.kind === "creature") {
+          target.userData.homeX = target.position.x;
+          target.userData.homeZ = target.position.z;
+        }
         pointerDrag.current = null;
         renderer.domElement.style.cursor = "grab";
 
         setMessage("Perfect. Keep creating!");
+        queueWorldSave();
       }
     };
 
@@ -931,16 +1129,6 @@ function App() {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     animationId = requestAnimationFrame(animate);
 
-    addCreature("blob");
-
-    addCreature("bunny");
-
-    addCreature("bot");
-
-    setSelected("blob");
-
-    setMessage("Your little world is waiting.");
-
     updateStatus("Playground ready");
 
     return () => {
@@ -968,13 +1156,14 @@ function App() {
       if (renderer.domElement.parentNode === host)
         host.removeChild(renderer.domElement);
 
+      sceneReadyRef.current = false;
       sceneApi.current = null;
 
       pointerDrag.current = null;
       gameRef.current.active = false;
       gameRef.current.target = null;
     };
-  }, [addCreature, updateStatus]);
+  }, [loadedWorld, queueWorldSave, updateStatus]);
 
   useEffect(() => {
     const api = sceneApi.current;
@@ -998,6 +1187,18 @@ function App() {
     api.floor.material.needsUpdate = true;
 
   }, [mode, environment]);
+
+  useEffect(() => {
+    if (!sceneReady) return;
+    queueWorldSave();
+  }, [
+    environment,
+    queueWorldSave,
+    sceneReady,
+    selected,
+    studioColor,
+    studioScale,
+  ]);
 
   useEffect(() => {
     const api = sceneApi.current;
@@ -1078,7 +1279,13 @@ function App() {
 
     if (videoRef.current) videoRef.current.srcObject = null;
 
+    const activeHandObject = handDrag.current?.target;
+    if (activeHandObject?.userData.kind === "creature") {
+      activeHandObject.userData.homeX = activeHandObject.position.x;
+      activeHandObject.userData.homeZ = activeHandObject.position.z;
+    }
     handDrag.current = null;
+    queueWorldSave();
 
     if (sceneApi.current?.handCursor) {
       sceneApi.current.handCursor.visible = false;
@@ -1099,7 +1306,7 @@ function App() {
     setMode("world");
 
     updateStatus("Camera off");
-  }, [updateStatus]);
+  }, [queueWorldSave, updateStatus]);
 
   const startCamera = useCallback(async () => {
     if (cameraStream.current) {
@@ -1274,6 +1481,12 @@ function App() {
           if (!landmarks) {
             setHandSeen(false);
 
+            const releasedObject = handDrag.current?.target;
+            if (releasedObject?.userData.kind === "creature") {
+              releasedObject.userData.homeX = releasedObject.position.x;
+              releasedObject.userData.homeZ = releasedObject.position.z;
+            }
+            if (releasedObject) queueWorldSave();
             handDrag.current = null;
 
             const lostApi = sceneApi.current;
@@ -1478,7 +1691,13 @@ function App() {
 
             updateStatus("Pinch detected · moving object");
           } else if (!pinch && handDrag.current) {
+            const releasedObject = handDrag.current.target;
+            if (releasedObject.userData.kind === "creature") {
+              releasedObject.userData.homeX = releasedObject.position.x;
+              releasedObject.userData.homeZ = releasedObject.position.z;
+            }
             handDrag.current = null;
+            queueWorldSave();
 
             api.selectionHalo.visible = false;
 
@@ -1505,7 +1724,7 @@ function App() {
     } finally {
       if (requestId === trackingRequestId.current) setTrackingLoading(false);
     }
-  }, [startCamera, updateStatus]);
+  }, [queueWorldSave, startCamera, updateStatus]);
 
   useEffect(() => {
     return () => {
@@ -1742,6 +1961,7 @@ function App() {
   return (
     <AppShell
       experience={experience}
+      persistenceNotice={persistenceNotice}
       mode={mode}
       cameraOn={cameraOn}
       cameraPending={cameraRequest.current !== null}
@@ -1781,7 +2001,7 @@ function App() {
         startStarCatcher={startStarCatcher}
         pauseStarCatcher={pauseStarCatcher}
         resetStarCatcher={resetStarCatcher}
-        clearPlayground={clearPlayground}
+        resetLivingWorld={resetLivingWorld}
         cameraVideoRef={videoRef}
         sceneMountRef={mountRef}
       />

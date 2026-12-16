@@ -61,6 +61,23 @@ button:disabled {
   background: var(--color-stage);
 }
 
+.persistence-notice {
+  position: absolute;
+  z-index: 19;
+  top: 76px;
+  left: 50%;
+  max-width: min(720px, calc(100vw - 32px));
+  padding: 10px 14px;
+  transform: translateX(-50%);
+  border: 1px solid rgb(251 249 243 / 22%);
+  border-radius: 6px;
+  color: var(--color-surface);
+  background: rgb(17 43 34 / 94%);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .topbar {
   position: absolute;
   z-index: 20;

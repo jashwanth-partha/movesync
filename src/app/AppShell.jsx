@@ -12,6 +12,7 @@ const NAV_ITEMS = [
 export default function AppShell({
   children,
   experience,
+  persistenceNotice,
   mode,
   cameraOn,
   cameraPending,
@@ -132,6 +133,11 @@ export default function AppShell({
           )}
         </div>
       </header>
+      {persistenceNotice && (
+        <div className="persistence-notice" role="status">
+          {persistenceNotice}
+        </div>
+      )}
       {children}
     </div>
   );

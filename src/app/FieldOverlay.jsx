@@ -106,7 +106,7 @@ function FieldOverlay({
   startStarCatcher,
   pauseStarCatcher,
   resetStarCatcher,
-  clearPlayground,
+  resetLivingWorld,
   cameraVideoRef,
   sceneMountRef,
 }) {
@@ -158,11 +158,15 @@ function FieldOverlay({
 
         <div className="stage-readout">
           <span><i aria-hidden="true" />{String(objectCount).padStart(2, "0")} in the field</span>
-          <button type="button" onClick={clearPlayground} aria-label="Reset field">
+          <button
+            type="button"
+            onClick={resetLivingWorld}
+            aria-label="Reset Living World"
+          >
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="M16 7a6.5 6.5 0 1 0 .4 5.3M16 3v4h-4" />
             </svg>
-            Reset field
+            Reset world
           </button>
         </div>
 
