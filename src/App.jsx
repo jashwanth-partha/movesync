@@ -27,6 +27,10 @@ import {
   applyFieldEnvironment,
   createFieldEnvironment,
 } from "./features/playground/scene/createFieldEnvironment";
+import "./features/games/index.js";
+import { createGameController } from "./features/games/gameRegistry";
+import { LivingWorldAdapter } from "./features/games/worldAdapter";
+import { CLOCKWORK_GROVE_READY } from "./features/games/clockwork-grove/clockworkGrove";
 
 const EXPERIENCE_IDS = [
   "home",
@@ -146,31 +150,9 @@ function captureLivingWorld(api, preferences) {
 }
 
 function App() {
-  // STAR_CATCHER_GAME_LAYER
+  const [mode, setMode] = useState("world");
 
   const [loadedWorld] = useState(loadLivingWorld);
-
-  const [gameStatus, setGameStatus] = useState("idle");
-
-  const [gameScore, setGameScore] = useState(0);
-
-  const [gameTime, setGameTime] = useState(60);
-
-  const gameRef = useRef({
-    active: false,
-
-    paused: false,
-
-    seconds: 60,
-
-    score: 0,
-
-    target: null,
-  });
-
-  const mountRef = useRef(null);
-
-  const videoRef = useRef(null);
 
   const sceneApi = useRef(null);
 
@@ -200,7 +182,19 @@ function App() {
 
   const lastHandTime = useRef(0);
 
-  const [mode, setMode] = useState("world");
+  const mountRef = useRef(null);
+
+  const videoRef = useRef(null);
+
+  const gameControllerRef = useRef(null);
+
+  const worldAdapterRef = useRef(null);
+
+  const [gameStatus, setGameStatus] = useState("idle");
+
+  const [gameScore, setGameScore] = useState(0);
+
+  const [gameTime, setGameTime] = useState(0);
 
   const [cameraOn, setCameraOn] = useState(false);
 
@@ -410,8 +404,6 @@ function App() {
 
     if (api.selectionHalo) api.selectionHalo.visible = false;
 
-    resetStarCatcher();
-
     api.objects.forEach((object) => {
       api.scene.remove(object);
       disposeObjectResources(object);
@@ -592,6 +584,37 @@ function App() {
     sceneReadyRef.current = true;
     setSceneReady(true);
     setObjectCount(objects.length);
+
+    worldAdapterRef.current = new LivingWorldAdapter(api);
+
+    gameControllerRef.current = createGameController("clockwork-grove", {
+      worldInterface: worldAdapterRef.current,
+    });
+
+    const unsubscribe = gameControllerRef.current.subscribe((event) => {
+      if (event.type === "game.score" && event.data) {
+        setGameScore(event.data.score ?? 0);
+      }
+      if (event.type === "game.start") {
+        setGameStatus("playing");
+        setGameTime(0);
+      }
+      if (event.type === "game.pause") {
+        setGameStatus("paused");
+      }
+      if (event.type === "game.resume") {
+        setGameStatus("playing");
+      }
+      if (event.type === "game.reset" || event.type === "game.replay") {
+        setGameStatus("idle");
+        setGameScore(0);
+        setGameTime(0);
+      }
+      if (event.type === "game.finish") {
+        setGameStatus("finished");
+        setGameTime(0);
+      }
+    });
 
     const raycaster = new THREE.Raycaster();
 
@@ -1052,65 +1075,6 @@ function App() {
         }
       }
 
-      // STAR_CATCHER_GAME_LAYER: update timer and collect targets
-
-      const game = gameRef.current;
-
-      if (game.target && !reducedMotion.matches) {
-        game.target.rotation.y += delta * 1.8;
-
-        game.target.position.y = Math.sin(elapsed * 2.8) * 0.08;
-      }
-
-      if (game.active) {
-        const previousSecond = Math.ceil(game.seconds);
-
-        game.seconds = Math.max(0, game.seconds - delta);
-
-        const currentSecond = Math.ceil(game.seconds);
-
-        if (currentSecond !== previousSecond) {
-          setGameTime(currentSecond);
-        }
-
-        if (game.target) {
-          // Only deliberate player-controlled movement can collect a star.
-          const dragged =
-            pointerDrag.current?.target || handDrag.current?.target;
-
-          const now = performance.now();
-
-          if (dragged && now >= game.nextCollectAt) {
-            const dx = dragged.position.x - game.target.position.x;
-            const dz = dragged.position.z - game.target.position.z;
-
-            if (Math.hypot(dx, dz) < 0.82) {
-              game.score += 1;
-              game.nextCollectAt = now + 550;
-
-              setGameScore(game.score);
-              setMessage("Star collected! " + game.score + " stars so far.");
-
-              spawnStarTarget();
-            }
-          }
-        }
-
-        if (game.seconds <= 0) {
-          game.active = false;
-
-          game.paused = false;
-
-          removeStarTarget();
-
-          setGameTime(0);
-
-          setGameStatus("finished");
-
-          setMessage("Time is up! You collected " + game.score + " stars.");
-        }
-      }
-
       renderer.render(scene, camera);
     };
 
@@ -1160,8 +1124,16 @@ function App() {
       sceneApi.current = null;
 
       pointerDrag.current = null;
-      gameRef.current.active = false;
-      gameRef.current.target = null;
+
+      gameControllerRef.current?.dispose();
+
+      gameControllerRef.current = null;
+
+      worldAdapterRef.current?.dispose();
+
+      worldAdapterRef.current = null;
+
+      unsubscribe();
     };
   }, [loadedWorld, queueWorldSave, updateStatus]);
 
@@ -1757,160 +1729,60 @@ function App() {
 
   const chosen = CREATURES.find((item) => item.id === selected) || CREATURES[0];
 
-  // Star Catcher target lifecycle
-
-  const removeStarTarget = () => {
-    const game = gameRef.current;
-
-    const api = sceneApi.current;
-
-    if (game.target && api) {
-      api.scene.remove(game.target);
-      disposeObjectResources(game.target);
-    }
-
-    game.target = null;
-  };
-
-  const spawnStarTarget = () => {
-    const api = sceneApi.current;
-
-    if (!api) return;
-
-    removeStarTarget();
-
-    const target = new THREE.Group();
-
-    const starMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffc857,
-
-      emissive: 0xe99a25,
-
-      emissiveIntensity: 0.45,
-
-      metalness: 0.12,
-
-      roughness: 0.35,
-    });
-
-    const ringMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffe4a0,
-
-      transparent: true,
-
-      opacity: 0.8,
-    });
-
-    const star = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.28, 1),
-
-      starMaterial,
-    );
-
-    star.position.y = 0.82;
-
-    star.scale.set(1, 1.25, 0.55);
-
-    target.add(star);
-
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.43, 0.035, 8, 36),
-
-      ringMaterial,
-    );
-
-    ring.rotation.x = Math.PI / 2;
-
-    ring.position.y = 0.42;
-
-    target.add(ring);
-
-    target.position.set(
-      (Math.random() - 0.5) * 8,
-
-      0,
-
-      (Math.random() - 0.5) * 5,
-    );
-
-    api.scene.add(target);
-
-    gameRef.current.target = target;
-  };
-
-  const startStarCatcher = () => {
-    if (!sceneApi.current) {
+  const launchGame = () => {
+    if (!sceneApi.current || !gameControllerRef.current) {
       setMessage("Your playground is still loading. Try again in a moment.");
-
       return;
     }
 
-    const game = gameRef.current;
+    if (!CLOCKWORK_GROVE_READY) {
+      setMessage("The Clockwork Grove is coming soon.");
+      return;
+    }
 
-    game.active = true;
+    const game = gameControllerRef.current;
 
-    game.paused = false;
+    if (game.status === "paused") {
+      game.resume();
+      setMessage("The Clockwork Grove resumed.");
+      return;
+    }
 
-    game.seconds = 60;
+    if (game.status !== "playing") {
+      game.start();
+      setMessage(
+        "The Clockwork Grove is ready. Use Piku, Tiku, and Miku's abilities to solve the grove's puzzles.",
+      );
+      return;
+    }
 
-    game.score = 0;
-    game.nextCollectAt = 0;
-
-    setGameScore(0);
-
-    setGameTime(60);
-
-    setGameStatus("playing");
-
-    spawnStarTarget();
-
-    setMessage(
-      "Star Catcher started! Move your creatures and toys to collect stars.",
-    );
+    setMessage("The Clockwork Grove is already in progress.");
   };
 
-  const pauseStarCatcher = () => {
-    const game = gameRef.current;
+  const pauseGame = () => {
+    const game = gameControllerRef.current;
 
-    if (game.active) {
-      game.active = false;
+    if (!game) return;
 
-      game.paused = true;
-
-      setGameStatus("paused");
-
-      setMessage("Star Catcher paused.");
-    } else if (game.paused) {
-      game.active = true;
-
-      game.paused = false;
-
-      setGameStatus("playing");
-
-      setMessage("Back in the game. Catch those stars!");
+    if (game.status === "playing") {
+      game.pause();
+      setMessage("The Clockwork Grove paused.");
+    } else if (game.status === "paused") {
+      game.resume();
+      setMessage("Back in the grove.");
     }
   };
 
-  const resetStarCatcher = () => {
-    const game = gameRef.current;
+  const resetGame = () => {
+    const game = gameControllerRef.current;
 
-    game.active = false;
+    if (!game) return;
 
-    game.paused = false;
-
-    game.seconds = 60;
-
-    game.score = 0;
-
-    removeStarTarget();
-
-    setGameScore(0);
-
-    setGameTime(60);
-
+    game.reset();
     setGameStatus("idle");
-
-    setMessage("Star Catcher is ready. Start when you are!");
+    setGameScore(0);
+    setGameTime(0);
+    setMessage("The Clockwork Grove is ready. Start when you are!");
   };
 
   useEffect(() => {
@@ -1928,22 +1800,30 @@ function App() {
       stopCamera();
     }
 
-    if (gameRef.current.active) {
-      gameRef.current.active = false;
-      gameRef.current.paused = true;
+    const game = gameControllerRef.current;
+
+    if (game && game.status === "playing") {
+      game.pause();
       setGameStatus("paused");
-      setMessage("Star Catcher paused while you explore elsewhere.");
+      setMessage("The Clockwork Grove paused while you explore elsewhere.");
     }
   }, [cameraOn, experience, mode, stopCamera, trackingOn]);
 
-  const launchStarCatcherFromHub = () => {
+  const launchGameFromHub = () => {
+    if (!CLOCKWORK_GROVE_READY) {
+      setMessage("The Clockwork Grove is coming soon.");
+      return;
+    }
+
     setActivePanel("game");
     navigateExperience("world");
 
-    if (gameRef.current.paused) {
-      pauseStarCatcher();
-    } else if (!gameRef.current.active) {
-      startStarCatcher();
+    const game = gameControllerRef.current;
+
+    if (game && game.status === "paused") {
+      game.resume();
+    } else if (!game || game.status !== "playing") {
+      launchGame();
     }
   };
 
@@ -1996,11 +1876,11 @@ function App() {
         setStudioScale={setStudioScale}
         gameStatus={gameStatus}
         gameScore={gameScore}
-        gameTime={gameTime}
+        gameComingSoon={!CLOCKWORK_GROVE_READY}
         startCamera={startCamera}
-        startStarCatcher={startStarCatcher}
-        pauseStarCatcher={pauseStarCatcher}
-        resetStarCatcher={resetStarCatcher}
+        startGame={launchGame}
+        pauseGame={pauseGame}
+        resetGame={resetGame}
         resetLivingWorld={resetLivingWorld}
         cameraVideoRef={videoRef}
         sceneMountRef={mountRef}
@@ -2009,7 +1889,7 @@ function App() {
         experience={experience}
         gameStatus={gameStatus}
         gameScore={gameScore}
-        onLaunchGame={launchStarCatcherFromHub}
+        onLaunchGame={launchGameFromHub}
         onStartGestures={startGesturesFromHub}
         onOpenStudio={openStudioFromHub}
       />
