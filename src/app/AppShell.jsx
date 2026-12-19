@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const NAV_ITEMS = [
   { id: "home", label: "Home" },
@@ -23,6 +23,12 @@ export default function AppShell({
   onTrackingToggle,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const navigationRef = useRef(null);
+  const menuToggleRef = useRef(null);
+
+  useEffect(() => {
+    if (menuOpen) navigationRef.current?.querySelector("a")?.focus();
+  }, [menuOpen]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -54,15 +60,25 @@ export default function AppShell({
 
         <nav
           id="primary-navigation"
+          ref={navigationRef}
           className={`primary-nav ${menuOpen ? "is-open" : ""}`}
           aria-label="Main navigation"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && menuOpen) {
+              setMenuOpen(false);
+              menuToggleRef.current?.focus();
+            }
+          }}
         >
           {NAV_ITEMS.map((item) => (
             <a
               key={item.id}
               href={`#${item.id}`}
               aria-current={experience === item.id ? "page" : undefined}
-              onClick={() => setMenuOpen(false)}
+              onClick={() => {
+                if (menuOpen) menuToggleRef.current?.focus();
+                setMenuOpen(false);
+              }}
             >
               {item.label}
             </a>
@@ -71,12 +87,16 @@ export default function AppShell({
 
         <div className="topbar-end">
           <button
+            ref={menuToggleRef}
             className="nav-toggle"
             type="button"
             aria-controls="primary-navigation"
             aria-expanded={menuOpen}
             aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
-            onClick={() => setMenuOpen((open) => !open)}
+            onClick={() => {
+              if (menuOpen) menuToggleRef.current?.focus();
+              setMenuOpen((open) => !open);
+            }}
           >
             <span aria-hidden="true">{menuOpen ? "×" : "☰"}</span>
             <span>{menuOpen ? "Close" : "Menu"}</span>

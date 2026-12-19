@@ -40,18 +40,7 @@ function ExperienceActions({
   onStartGestures,
   onOpenStudio,
 }) {
-  if (experience === "home") {
-    return (
-      <div className="experience-actions">
-        <a className="experience-primary" href="#world">
-          Enter the Living World <span aria-hidden="true">↗</span>
-        </a>
-        <a className="experience-secondary" href="#games">
-          Find a game
-        </a>
-      </div>
-    );
-  }
+  if (experience === "home") return null;
 
   if (experience === "games") {
     const gameActionLabel =
