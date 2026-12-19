@@ -1132,7 +1132,7 @@ button:disabled {
   border: 0;
   color: var(--color-text-secondary);
   background: transparent;
-  font-size: 11px;
+  font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
