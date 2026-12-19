@@ -17,6 +17,7 @@ import {
   makeCreature,
   makeToy,
 } from "./features/playground/scene/actors";
+import { getMotionScale } from "./features/playground/scene/characterBehavior.mjs";
 import {
   createDefaultLivingWorld,
   createLivingWorldObjectId,
@@ -790,6 +791,7 @@ function App() {
       const elapsed = timer.getElapsed();
 
       const now = performance.now();
+      const motionScale = getMotionScale(reducedMotion.matches);
 
       const focusedObject =
         handDrag.current?.target ||
@@ -892,7 +894,8 @@ function App() {
           if (id === "bunny") {
             object.rotation.z = reducedMotion.matches
               ? 0
-              : Math.sin(elapsed * 3 + phase) * 0.045;
+              : Math.sin(elapsed * 3 + phase) * 0.045 +
+                Math.sin(elapsed * 0.55 + phase) * 0.018 * motionScale;
 
             object.scale.y = reducedMotion.matches
               ? 1
@@ -910,12 +913,17 @@ function App() {
               ? 0
               : Math.sin(elapsed * 0.7 + phase) * personality.turn;
 
+            object.rotation.z =
+              Math.sin(elapsed * 0.42 + phase) * 0.035 * motionScale;
+
             object.scale.y = reducedMotion.matches
               ? 1
               : 1 + Math.sin(elapsed * 2.4 + phase) * 0.035;
           }
 
           if (data.body) {
+            const breathing =
+              Math.sin(elapsed * 1.35 + phase) * 0.018 * motionScale;
             const idleSquash = reducedMotion.matches
               ? 0
               : Math.sin(elapsed * 2.4 + phase) * 0.012;
@@ -923,15 +931,23 @@ function App() {
               !reducedMotion.matches && data.reactionUntil > now
                 ? (0.5 + Math.sin(elapsed * 15) * 0.5) * 0.035
                 : 0;
+            data.body.scale.x =
+              data.body.userData.baseScaleX * (1 - breathing * 0.45);
             data.body.scale.y =
-              data.body.userData.baseScaleY * (1 + idleSquash - reactionSquash);
+              data.body.userData.baseScaleY *
+              (1 + breathing + idleSquash - reactionSquash);
+            data.body.scale.z =
+              data.body.userData.baseScaleZ * (1 - breathing * 0.45);
           }
 
           if (data.eyes) {
-            const blinkCycle = (elapsed * 0.65 + phase) % 5.2;
+            const blinkPeriod = id === "bot" ? 4.8 : 5.2;
+            const blinkWindow = id === "bot" ? 0.14 : 0.16;
+            const blinkCycle = (elapsed * 0.65 + phase) % blinkPeriod;
             const blink =
-              !reducedMotion.matches && blinkCycle < 0.16
-                ? Math.sin((blinkCycle / 0.16) * Math.PI)
+              !reducedMotion.matches && blinkCycle < blinkWindow
+                ? Math.sin((blinkCycle / blinkWindow) * Math.PI) *
+                  (id === "bot" ? 1 : motionScale)
                 : 0;
             data.eyes.forEach((eye) => {
               eye.scale.y = eye.userData.baseScaleY * (1 - blink * 0.88);
@@ -956,6 +972,13 @@ function App() {
             object.scale.z += (1 - object.scale.z) * delta * 5;
           }
           if (data.ears) {
+            const twitchCycle = (elapsed + phase) % 4.8;
+            const earTwitch =
+              twitchCycle < 0.2
+                ? Math.sin((twitchCycle / 0.2) * Math.PI) *
+                  0.08 *
+                  motionScale
+                : 0;
             const reactionFlick =
               !reducedMotion.matches && data.reactionUntil > now
                 ? Math.sin(elapsed * 12) * 0.025
@@ -965,8 +988,12 @@ function App() {
               ear.rotation.z =
                 ear.userData.baseRotationZ +
                 (reducedMotion.matches
-                  ? 0
-                  : Math.sin(elapsed * speed * 2 + phase) * 0.045 * direction +
+                  ? earTwitch * direction
+                  : Math.sin(elapsed * speed * 2 + phase) *
+                      0.045 *
+                      direction *
+                      motionScale +
+                    earTwitch * direction +
                     reactionFlick);
             });
           }

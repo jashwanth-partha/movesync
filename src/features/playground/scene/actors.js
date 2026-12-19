@@ -80,7 +80,9 @@ export function makeCreature(type, color) {
 
   if (type === "Blob") {
     const body = sphere(0, 0.78, 0, 0.68, 0.7, 0.57, material);
+    body.userData.baseScaleX = body.scale.x;
     body.userData.baseScaleY = body.scale.y;
+    body.userData.baseScaleZ = body.scale.z;
     addEye(-0.22, 0.92, 0.51, [0.09, 0.12, 0.07], [0.045, 0.065, 0.035], 0.065);
     addEye(0.22, 0.92, 0.51, [0.09, 0.12, 0.07], [0.045, 0.065, 0.035], 0.065);
     sphere(-0.39, 0.7, 0.49, 0.08, 0.045, 0.025, pink);
