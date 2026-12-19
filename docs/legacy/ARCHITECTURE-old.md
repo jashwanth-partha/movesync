@@ -1,3 +1,5 @@
+> Superseded by docs/ARCHITECTURE.md.
+
 # MoveSync Architecture
 
 ## 1. Current repository (verified)
