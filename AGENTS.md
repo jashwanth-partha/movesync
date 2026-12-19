@@ -32,10 +32,8 @@ do not imply that the complete product vision fits this sprint.
   when using their canonical names.
 - A redesign must develop their established identities, not replace them with
   unrelated characters, generic primitives, or alternative mappings.
-- The current source still displays the legacy names Blobby, Hop, and Pixel;
-  that is implementation state, not a reason to contradict the approved
-  product mapping. Keep stable runtime IDs and model types unless a migration
-  is explicitly required.
+- The active source displays Piku, Tiku, and Miku while preserving runtime IDs
+  `blob`, `bunny`, and `bot` and model types Blob, Bunny, and Robot.
 - Develop each character through distinct personality, expression, idle motion,
   reactions, and interactions. Favor small, reusable behaviors using the
   existing models and scene systems; do not make this sprint depend on
@@ -51,8 +49,8 @@ do not imply that the complete product vision fits this sprint.
   and approval.
 - The active entry is `index.html` -> `src/main.jsx` -> `src/App.jsx`.
   `src/App.jsx` currently owns much of the Living World, camera, tracking, and
-  Star Catcher orchestration. Read its current implementation before extracting
-  or moving responsibilities.
+  Clockwork Grove launch and orchestration. Read its current implementation
+  before extracting or moving responsibilities.
 - Treat `backup-*` folders as historical snapshots, not active application
   code. Do not restore or edit them as a shortcut.
 - Keep shared experience state and feature-specific behavior clearly bounded.
@@ -92,9 +90,8 @@ do not imply that the complete product vision fits this sprint.
 
 - Inspect relevant source and existing product decisions before editing.
 - Add focused tests for new or changed behavior where the repository's test
-  setup supports them. The current `npm test` script is an intentional
-  placeholder that exits with an error; do not report it as a working test
-  suite or replace it with a success-shaped no-op.
+  setup supports them. `npm test` runs `node --test` and currently covers the
+  four persistence tests; it is not a browser or full-feature test suite.
 - At minimum, use `npm run build` for application changes and manually verify
   affected flows in a browser when available. Record what was and was not
   verified.
@@ -114,5 +111,3 @@ npm run dev
 npm run build
 npm run preview
 ```
-
-Do not recommend `npm test` until a real test runner has been configured.

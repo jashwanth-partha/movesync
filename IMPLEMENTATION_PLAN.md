@@ -45,10 +45,10 @@ final verification for extra polish.
 | ID | Time | Task and dependencies | Expected outcome / acceptance |
 | --- | ---: | --- | --- |
 | D1.1 | 0.50 h | Confirm V1 boundaries, decision owners, external blockers, and the second-game design approver. No product/vendor choice is inferred. | Decisions and owners are recorded; unresolved dependencies are explicitly gated. |
-| D1.2 | 0.75 h | Baseline the current branch/build and trace the active app entry, scene lifecycle, and existing World/Star Catcher flows. Independent of D1.1. | `npm run build` result and verified starting behavior are recorded; the intentional `npm test` placeholder is not treated as a suite. |
+| D1.2 | 0.75 h | Baseline the current branch/build and trace the active hash-navigation, Living World, and Clockwork Grove flows. Independent of D1.1. | `npm run build` result and verified starting behavior are recorded; `npm test` runs the existing Node tests. |
 | D1.3 | 1.50 h | Agree the shell/navigation and feature launch/return contract around the existing `AppShell`/`FieldOverlay`. Depends on D1.2. | Shell preserves current app and scene ownership; no route promises an unwired feature. |
 | D1.4 | 3.00 h | Implement the welcoming hub and experience discovery using the existing visual tokens. Depends on D1.3. | User can find the Living World, games, gesture activity, Companion, and Studio; unavailable/blocked experiences are clearly represented and have no dead ends. |
-| D1.5 | 1.25 h | Connect the existing Living World and Star Catcher to the hub and provide return paths. Depends on D1.3-D1.4. | Existing experiences remain usable; the world is not duplicated or reset by navigation. |
+| D1.5 | 1.25 h | Connect the Living World and The Clockwork Grove: The Sleeping Grove to the hub and provide return paths. Depends on D1.3-D1.4. | Existing experiences remain usable; the world is not duplicated or reset by navigation. |
 | D1.6 | 1.00 h | Day-one keyboard/responsive smoke check and build. Depends on D1.3-D1.5. | Hub-to-world/game paths, focus, narrow layout, and build are checked; failures are assigned to their owners. |
 
 **Day 1 total: 8 hours.**
@@ -71,7 +71,7 @@ final verification for extra polish.
 | ID | Time | Task and dependencies | Expected outcome / acceptance |
 | --- | ---: | --- | --- |
 | D3.1 | 0.50 h | Confirm the second game's mechanic and define a minimal shared score/reward event contract. Depends on the Day 1 design approver and D2 character interactions. | Rules and measurable win/score conditions are approved before implementation; rewards derive from gameplay events. |
-| D3.2 | 2.00 h | Harden Star Catcher start, pause/resume, round end, replay, reset, score, and world interaction. Depends on D3.1. | Complete a full 60-second round; score changes only from deliberate player control; repeat/reset works. |
+| D3.2 | 2.00 h | Harden The Clockwork Grove: The Sleeping Grove start, pause/resume, three puzzle checkpoints, finish, reset, and replay. Depends on D3.1. | Complete all three puzzle checkpoints and finish the level; replay/reset works. The future second-game work remains a separate task. |
 | D3.3 | 3.00 h | Implement one differentiated, small second game using the existing world, character models, and approved mechanic. Depends on D3.1-D3.2. | It has instructions, start/end/replay, a score based on actual player input, and no placeholder outcome. |
 | D3.4 | 1.00 h | Connect both games to a bounded shared progression/achievement event contract. Depends on D3.2-D3.3. | Only validated game events create progress; hub/game views can read the same progress state. Durable saving follows on the final half-day. |
 | D3.5 | 1.00 h | Check keyboard/pointer/touch operation, character participation, and full round/replay paths. Depends on D3.2-D3.4. | Both games remain playable without camera permission and do not corrupt the Living World. |
@@ -84,8 +84,8 @@ final verification for extra polish.
 | ID | Time | Task and dependencies | Expected outcome / acceptance |
 | --- | ---: | --- | --- |
 | D4.1 | 0.50 h | Confirm camera/model asset hosting and supported-browser decisions. Depends on Day 1 gate owners. | Runtime/model versions and network policy are known; otherwise the camera activity is explicitly gated. |
-| D4.2 | 1.50 h | Reconcile the current playground tracker and standalone `TrainingSession` camera/model lifecycle without introducing concurrent camera owners. Depends on D4.1 and D1 navigation contract. | One active activity owns camera permission, MediaPipe resources, tracks, and cleanup at a time; model-loading failures are visible. |
-| D4.3 | 2.50 h | Integrate one existing hand activity as playful MoveSync entertainment, not a training-app product. Depends on D4.2. | Clear instructions, user-initiated permission, challenge feedback, completion/retry/exit work; avoid medical/fitness claims and fake scores. |
+| D4.2 | 1.50 h | Reconcile the current playground tracker with the archived `TrainingSession` reference under `src/_salvage/`; reuse only landmark and hold-detection maths, without accuracy or coordination scoring. Do not introduce concurrent camera owners. Depends on D4.1 and D1 navigation contract. | One active activity owns camera permission, MediaPipe resources, tracks, and cleanup at a time; model-loading failures are visible. |
+| D4.3 | 2.50 h | Integrate one hand activity as playful MoveSync entertainment, using salvage landmark/hold maths only where useful. Depends on D4.2. | Clear instructions, user-initiated permission, challenge feedback, completion/retry/exit work; avoid medical/fitness claims, accuracy/coordination scoring, and fake scores. |
 | D4.4 | 1.50 h | Harden permission denial, unavailable device, model/network failure, tracking loss, and exit cleanup. Depends on D4.2-D4.3. | Camera tracks stop on every exit/failure path; other experiences remain usable; actionable status is shown. |
 | D4.5 | 1.00 h | Verify pointer/touch fallback and interaction reliability across world and games. Depends on D4.3-D4.4. | Gesture use is optional; no critical game/world action requires camera access. |
 | D4.6 | 1.00 h | Run camera grant/deny, tracking-loss, exit, reduced-motion, and build checks. Depends on D4.4-D4.5. | Browser/device results and unresolved model-hosting issues are recorded; build passes or failure has an owner. |
@@ -155,7 +155,7 @@ that shares files or depends on unapproved external decisions.
 
 ## Verification commands
 
-Use the VS Code integrated CMD terminal. Run `npm run build` and `npm run preview`;
-verify flows manually in the browser because the current `npm test`
-script is only a failing placeholder. Do not install packages or claim a
-configured automated test suite.
+Use the VS Code integrated CMD terminal. Run `npm run build`, `npm test`, and
+`npm run preview`; `npm test` runs the existing Node persistence tests, not a
+browser or full-feature test suite. Verify flows manually in the browser. Do
+not install packages.

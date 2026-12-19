@@ -65,14 +65,13 @@ assets and useful existing behavior. Each should have:
 - Meaningful continuity: appearance, relationships, and progress must not be
   casually reset or changed by an unrelated feature.
 
-**Repository audit / approved mapping:** The active source and the two
-checked-in backup snapshots do not use the canonical names, and no separate
-character asset files are tracked. The approved product mapping is Piku =
-Blobby (Blob), Tiku = Hop (Bunny), and Miku = Pixel (Robot). The active code
-still uses the legacy display names and procedural models; update product
-labels to the approved names while preserving those models' visual designs,
-cuteness, and recognizable identities. The mapping is a product decision; it
-does not mean the requested expressive character work is already implemented.
+**Repository audit / approved mapping:** The active source uses Piku, Tiku, and
+Miku with runtime IDs `blob`, `bunny`, and `bot` and the existing Blob, Bunny,
+and Robot procedural models. The approved mapping is Piku = Blob, Tiku = Bunny,
+and Miku = Robot. The backup directories are no longer present. Preserve the
+models' visual designs, cuteness, and recognizable identities. The mapping is
+a product decision; it does not mean all requested expressive character work
+is already implemented.
 
 #### Personality and interaction direction
 
@@ -103,8 +102,9 @@ or adjust the proposed abilities before implementing them.
   state.
 - Support pointer/touch as the default. Hand control may be an optional
   alternative in games where it is meaningful.
-- First-release baseline: retain Star Catcher as the initial game and add a
-  second, clearly differentiated game only after the core experience is stable.
+- First-release baseline: The Clockwork Grove: The Sleeping Grove is the
+  current initial game; add a differentiated second game after the core
+  experience is stable.
   Each game's scores and rewards must be earned from actual play.
 
 ### 3.5 Camera-based hand activities
@@ -163,27 +163,29 @@ or adjust the proposed abilities before implementing them.
 The following items exist in the active checkout; they are not the complete
 product above:
 
-- A single-screen React app with a Three.js Living Field, three environment
-  presets, pointer dragging, up to 24 scene objects, and animated procedural
-  actors/props.
-- The current Blobby/Blob, Hop/Bunny, and Pixel/Robot procedural models and
+- A hash-based React app with a basic hub and experience navigation, plus a
+  Three.js Living Field, three environment presets, pointer dragging, up to 24
+  scene objects, and animated procedural actors/props.
+- The current Piku/Blob, Tiku/Bunny, and Miku/Robot procedural models and
   simple movement/reaction behavior.
-- A 60-second Star Catcher round that counts stars when a user-controlled
-  actor/toy is dragged into a target.
+- The playable Clockwork Grove: The Sleeping Grove, with three interconnected
+  puzzle checkpoints and level completion.
 - Optional webcam background mode and MediaPipe pinch-to-grab control for one
   hand in the Living Field.
-- A separate `TrainingSession` component with five camera-based hand movement
-  and hold challenges, live metrics, and completion data. It is not imported
-  or routed from the active app entry.
+- `TrainingSession`, challenges, and metrics are archived under
+  `src/_salvage/`; only landmark and hold-detection maths may be reused. They
+  are not active app experiences.
 - Basic Studio controls for focused-character color and next-toy color/scale.
   The current controls do not save creations.
+- Versioned local storage persists world selection, objects, environment, and
+  Studio color/scale; Grove progress remains session-only.
 - Responsive CSS, design tokens, keyboard focus styling, and reduced-motion
   handling in the 3D animation loop.
 
-There is no verified AI Companion, hub/catalog, shared audio, achievements,
-progression system, or durable world/game persistence. The current challenge
-component, game score, selected character, world contents, and Studio values
-are session-only. See `ARCHITECTURE.md` for source details and gaps.
+A basic hash-routed hub exists, but it is not a full experience-card catalog.
+There is no verified AI Companion backend, shared audio, achievements, or
+shared progression system. See `docs/ARCHITECTURE.md` for target architecture
+direction; it is not a description of all currently implemented behavior.
 
 ## 5. V1 scope and release gates
 
@@ -196,8 +198,9 @@ A cohesive, browser-based MoveSync V1 requires:
 2. A persistent Living World using the approved existing Piku/Blobby,
    Tiku/Hop, and Miku/Pixel models, with distinct expression/movement and
    simple character-specific interactions.
-3. At least two complete, replayable games: Star Catcher and one small,
-   product-approved second game, with real scoring and shared progression.
+3. At least two complete, replayable games: The Clockwork Grove: The Sleeping
+   Grove and one small, product-approved second game, with real scoring and
+   shared progression.
 4. One polished, optional, playful hand-gesture experience; camera denial must
    not block non-camera play.
 5. A working conversational Companion connected to an approved secure backend.
@@ -237,9 +240,10 @@ complete, even if the build is deployable.
   personality, visible facial/expression animation and distinct idle/reaction
   behavior, plus at least one understandable, character-specific interaction
   that works in the Living World or a released game.
-- **Games:** At least two V1 games, including Star Catcher, have clear start,
-  pause/end, scoring, and replay behavior; outcomes come from player input and
-  character abilities do not award progress automatically.
+- **Games:** At least two V1 games, including The Clockwork Grove: The Sleeping
+  Grove, have clear start, pause/end, scoring, and replay behavior; outcomes
+  come from player input and character abilities do not award progress
+  automatically.
 - **Hand activities:** Permission is requested only after an explained user
   action; denial/failure is recoverable, tracks stop on exit, and other
   experiences remain usable.
