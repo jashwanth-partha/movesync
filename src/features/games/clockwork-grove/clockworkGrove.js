@@ -15,6 +15,7 @@ import {
   GameEvent,
 } from "../gameTypes.js";
 import { SleepingGrove } from "./sleepingGrove.js";
+import { progressStore as sharedProgressStore } from "../../../shared/progress/progressStore.mjs";
 
 const GAME_ID = "clockwork-grove";
 const GAME_NAME = "The Clockwork Grove: The Sleeping Grove";
@@ -60,9 +61,10 @@ const CHARACTER_ABILITIES = {
 };
 
 class ClockworkGroveController extends GameController {
-  constructor({ definition, worldInterface }) {
+  constructor({ definition, worldInterface, progressStore }) {
     super({ definition, worldInterface });
     this.level = null;
+    this.progressStore = progressStore ?? sharedProgressStore;
   }
 
   start() {
@@ -75,6 +77,21 @@ class ClockworkGroveController extends GameController {
 
     this.level = new SleepingGrove(this.worldInterface);
     this.level.onStepComplete = (step, message) => {
+      const checkpointId = [
+        "gear-seated",
+        "bell-switch-rung",
+        "energy-redirected",
+      ][step - 1];
+      this.progressStore.dispatch({
+        type: "checkpoint:reached",
+        gameId: GAME_ID,
+        checkpointId,
+      });
+      this.progressStore.dispatch({
+        type: "score:changed",
+        gameId: GAME_ID,
+        score: step,
+      });
       this.emit(
         new GameEvent(GAME_EVENT_SCORE, performance.now(), {
           score: step,
@@ -83,6 +100,11 @@ class ClockworkGroveController extends GameController {
         }),
       );
       if (step === 3) {
+        this.progressStore.dispatch({
+          type: "game:completed",
+          gameId: GAME_ID,
+          score: step,
+        });
         this.emit(
           new GameEvent(GAME_EVENT_FINISH, performance.now(), {
             gameId: GAME_ID,
@@ -98,6 +120,10 @@ class ClockworkGroveController extends GameController {
         level: "the-sleeping-grove",
       }),
     );
+    this.progressStore.dispatch({
+      type: "game:started",
+      gameId: GAME_ID,
+    });
   }
 
   pause() {
@@ -112,6 +138,10 @@ class ClockworkGroveController extends GameController {
 
   reset() {
     this._endRound();
+    this.progressStore.dispatch({
+      type: "game:reset",
+      gameId: GAME_ID,
+    });
     this.emit(
       new GameEvent(GAME_EVENT_RESET, performance.now(), { gameId: GAME_ID }),
     );
@@ -119,6 +149,10 @@ class ClockworkGroveController extends GameController {
 
   replay() {
     this._endRound();
+    this.progressStore.dispatch({
+      type: "game:reset",
+      gameId: GAME_ID,
+    });
     this.emit(
       new GameEvent(GAME_EVENT_REPLAY, performance.now(), { gameId: GAME_ID }),
     );
@@ -140,7 +174,12 @@ class ClockworkGroveController extends GameController {
   }
 
   update(delta, elapsed) {
-    if (this.status === GAME_STATUS_PLAYING) this.level?.update(delta, elapsed);
+    if (
+      this.status === GAME_STATUS_PLAYING ||
+      this.status === GAME_STATUS_FINISHED
+    ) {
+      this.level?.update(delta, elapsed);
+    }
   }
 
   getSnapshot() {
@@ -181,10 +220,15 @@ export function createClockworkGroveDefinition() {
   });
 }
 
-export function createClockworkGroveController({ definition, worldInterface } = {}) {
+export function createClockworkGroveController({
+  definition,
+  worldInterface,
+  progressStore,
+} = {}) {
   return new ClockworkGroveController({
     definition: definition ?? createClockworkGroveDefinition(),
     worldInterface,
+    progressStore,
   });
 }
 
