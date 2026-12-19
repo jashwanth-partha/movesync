@@ -1,200 +1,50 @@
 {
 
-
-
-
-
-
-
   "name": "movesync",
-
-
-
-
-
-
 
   "version": "1.0.0",
 
-
-
-
-
-
-
   "main": "index.js",
-
-
-
-
-
-
 
   "scripts": {
 
-
-
-
-
-
-
     "test": "node --test",
-
-
-
-
-
-
 
     "dev": "vite",
 
-
-
-
-
-
-
     "build": "vite build",
-
-
-
-
-
-
 
     "preview": "vite preview"
 
-
-
-
-
-
-
   },
-
-
-
-
-
-
 
   "keywords": [],
 
-
-
-
-
-
-
   "author": "",
-
-
-
-
-
-
 
   "license": "ISC",
 
-
-
-
-
-
-
   "description": "",
-
-
-
-
-
-
 
   "dependencies": {
 
-
-
-
-
-
-
     "@mediapipe/tasks-vision": "^1.4.0",
-
-
-
-
-
-
 
     "react": "^19.3.1",
 
-
-
-
-
-
-
     "react-dom": "^19.3.1",
-
-
-
-
-
-
 
     "three": "^0.187.0"
 
-
-
-
-
-
-
   },
-
-
-
-
-
-
 
   "devDependencies": {
 
-
-
-
-
-
-
     "@vitejs/plugin-react": "^6.3.1",
-
-
-
-
-
-
 
     "vite": "^8.4.3"
 
-
-
-
-
-
-
   }
 
-
-
-
-
-
-
 }
-
-
-
-
-
-
 
