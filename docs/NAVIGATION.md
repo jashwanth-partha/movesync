@@ -6,9 +6,9 @@ experience changes. Outside `#world`, the field is shown as an inert preview.
 
 | Route | Route responsibility and return path |
 | --- | --- |
-| `#home` | Experience hub. Cards open the Living World, launch/resume the Grove, or navigate to the gesture, Studio, and Companion information screens. |
-| `#world` | Interactive Living World and its Friends, Play, Worlds, Studio, and Game panels. This route owns active world interaction. |
-| `#games` | Sleeping Grove introduction and launch/resume action. The game itself runs in the Living World's Game panel; its launch action returns to `#world`. |
+| `#home` | Experience hub. Cards open the Living World, launch/resume either game, or navigate to the gesture, Studio, and Companion information screens. |
+| `#world` | Interactive Living World and its Friends, Play, Worlds, Studio, and Game panels. The Game panel selects either The Sleeping Grove or Hoop Drop. This route owns active world interaction. |
+| `#games` | Lists both playable games with current session plays, best score, completion, and launch/resume actions. Launching either game returns to `#world` and opens its Game panel. |
 | `#gestures` | Explains optional hand tracking. Tracking starts only after the user selects Start; that action returns to `#world`. The alternate action returns without camera access. |
 | `#studio` | Studio introduction. Opening the controls returns to `#world` and opens the Studio panel. |
 | `#companion` | Honest unavailable state because no secure chat service is connected; links return to the hub or Living World. |
@@ -27,6 +27,15 @@ experience changes. Outside `#world`, the field is shown as an inert preview.
   controller pauses and its state remains in the current app session. Returning
   to `#world` preserves that controller; the user can resume from the hub's
   Grove card or the `#games` action.
+- If Hoop Drop is playing when the route changes away from `#world`, its
+  45-second clock pauses and its hoop scene layer is removed and disposed.
+  Returning to the world preserves the round; resuming recreates the hoop layer
+  at its current spot. Reset, round completion, and app teardown also dispose
+  the layer.
+- Both games publish validated gameplay events to the shared in-memory
+  progress store. Plays, best scores, completion, and Grove checkpoints remain
+  available across routes in the current app session only; they are not saved
+  across reloads. Persistence is reserved for F1.
 - Starting a gesture activity from `#gestures` returns to `#world` and starts
   hand tracking from that user action. The camera/tracking cleanup runs when
   leaving the world route.

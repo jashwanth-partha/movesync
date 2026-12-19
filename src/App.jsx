@@ -2534,7 +2534,8 @@ function App() {
       <ExperienceScreen
         experience={experience}
         gameStatus={gameStatus}
-        gameScore={gameScore}
+        hoopDropStatus={hoopDropStatus}
+        progressSnapshot={progressSnapshot}
         onLaunchGame={launchGameFromHub}
         onStartGestures={startGesturesFromHub}
         onOpenStudio={openStudioFromHub}

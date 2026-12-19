@@ -8,10 +8,10 @@ const EXPERIENCE_COPY = {
       "MoveSync is a little world of entertainment for the in-between moments. Meet Piku, Tiku, and Miku in a living world made for curious detours, playful discoveries, and the occasional bright little chase.",
   },
   games: {
-    eyebrow: "PLAY / THE CLOCKWORK GROVE",
-    title: "The Sleeping Grove",
+    eyebrow: "PLAY / GAMES",
+    title: "Pick your next round.",
     description:
-      "Help Piku bounce the brass gear, send Tiku to a raised bell-switch, and let Miku reveal and redirect the hidden energy path.",
+      "Choose a Living World game. Both rounds use mouse and touch; optional hand tracking is not required.",
   },
   gestures: {
     eyebrow: "MOVE / YOUR WAY",
@@ -35,30 +35,14 @@ const EXPERIENCE_COPY = {
 
 function ExperienceActions({
   experience,
-  gameStatus,
-  onLaunchGame,
   onStartGestures,
   onOpenStudio,
 }) {
   if (experience === "home") return null;
 
   if (experience === "games") {
-    const gameActionLabel =
-      gameStatus === "paused"
-        ? "Resume The Clockwork Grove"
-        : gameStatus === "playing"
-          ? "Return to The Clockwork Grove"
-          : "Play The Clockwork Grove";
-
     return (
       <div className="experience-actions">
-        <button
-          className="experience-primary"
-          type="button"
-          onClick={onLaunchGame}
-        >
-          {gameActionLabel} <span aria-hidden="true">↗</span>
-        </button>
         <a className="experience-secondary" href="#world">
           Open the Living World
         </a>
@@ -119,6 +103,7 @@ function HubExperienceCard({
   actionLabel,
   href,
   onClick,
+  progress,
   unavailable = false,
 }) {
   return (
@@ -130,6 +115,12 @@ function HubExperienceCard({
         <span className="hub-experience-status">{status}</span>
       </div>
       <p>{description}</p>
+      {progress && (
+        <p className="hub-game-progress">
+          Plays: {progress.plays} · Best: {progress.bestScore} · Completed:{" "}
+          {progress.completed ? "Yes" : "No"}
+        </p>
+      )}
       {href ? (
         <a className="hub-experience-action" href={href}>
           {actionLabel} <span aria-hidden="true">↗</span>
@@ -150,7 +141,8 @@ function HubExperienceCard({
 export default function ExperienceScreen({
   experience,
   gameStatus,
-  gameScore,
+  hoopDropStatus,
+  progressSnapshot,
   onLaunchGame,
   onStartGestures,
   onOpenStudio,
@@ -158,6 +150,60 @@ export default function ExperienceScreen({
   if (experience === "world") return null;
 
   const copy = EXPERIENCE_COPY[experience] || EXPERIENCE_COPY.home;
+  const groveProgress = progressSnapshot["clockwork-grove"] ?? {
+    plays: 0,
+    bestScore: 0,
+    completed: false,
+  };
+  const hoopDropProgress = progressSnapshot["hoop-drop"] ?? {
+    plays: 0,
+    bestScore: 0,
+    completed: false,
+  };
+  const getGameCardStatus = (runtimeStatus, progress) =>
+    runtimeStatus === "paused"
+      ? "Resume"
+      : runtimeStatus === "playing"
+        ? "In progress"
+        : progress.completed
+          ? "Completed"
+          : "Available";
+  const getGameActionLabel = (name, runtimeStatus, progress) =>
+    runtimeStatus === "paused"
+      ? `Resume ${name}`
+      : runtimeStatus === "playing"
+        ? `Open ${name}`
+        : progress.completed
+          ? `Play ${name} again`
+          : `Play ${name}`;
+  const renderGameCards = () => (
+    <>
+      <HubExperienceCard
+        title="The Clockwork Grove: The Sleeping Grove"
+        description="Help Piku bounce the brass gear, send Tiku to a raised bell-switch, and let Miku reveal and redirect the hidden energy path."
+        status={getGameCardStatus(gameStatus, groveProgress)}
+        actionLabel={getGameActionLabel(
+          "the Grove",
+          gameStatus,
+          groveProgress,
+        )}
+        onClick={() => onLaunchGame("clockwork-grove")}
+        progress={groveProgress}
+      />
+      <HubExperienceCard
+        title="Hoop Drop"
+        description="Drag playthings into a glowing hoop before the 45-second round ends. Every point comes from a real player drop."
+        status={getGameCardStatus(hoopDropStatus, hoopDropProgress)}
+        actionLabel={getGameActionLabel(
+          "Hoop Drop",
+          hoopDropStatus,
+          hoopDropProgress,
+        )}
+        onClick={() => onLaunchGame("hoop-drop")}
+        progress={hoopDropProgress}
+      />
+    </>
+  );
 
   return (
     <main
@@ -184,19 +230,7 @@ export default function ExperienceScreen({
                   actionLabel="Explore the world"
                   href="#world"
                 />
-                <HubExperienceCard
-                  title="The Clockwork Grove: The Sleeping Grove"
-                  description={EXPERIENCE_COPY.games.description}
-                  status={gameStatus === "paused" ? "Resume" : "Available"}
-                  actionLabel={
-                    gameStatus === "paused"
-                      ? "Resume the Grove"
-                      : gameStatus === "playing"
-                        ? "Open the Grove"
-                        : "Play the Grove"
-                  }
-                  onClick={onLaunchGame}
-                />
+                {renderGameCards()}
                 <HubExperienceCard
                   title="Gesture play"
                   description={EXPERIENCE_COPY.gestures.description}
@@ -221,6 +255,10 @@ export default function ExperienceScreen({
                 />
               </div>
             </section>
+            <p className="experience-note">
+              Game plays, best scores, and completion are session-only and are
+              not saved yet.
+            </p>
 
             <div className="hub-residents" aria-label="Meet the MoveSync friends">
               {CREATURES.map((creature, index) => (
@@ -243,11 +281,19 @@ export default function ExperienceScreen({
         )}
 
         {experience === "games" && (
-          <div className="experience-detail">
-            <span>Three linked character puzzles</span>
-            <i aria-hidden="true" />
-            <span>Pointer and touch controls</span>
-          </div>
+          <>
+            <section
+              className="hub-experiences game-library"
+              aria-labelledby="game-library-title"
+            >
+              <h2 id="game-library-title">Choose a game</h2>
+              <div className="hub-experience-grid">{renderGameCards()}</div>
+            </section>
+            <p className="experience-note">
+              Plays, best scores, and completion are kept in memory for this
+              session only; they are not persisted yet.
+            </p>
+          </>
         )}
 
         {experience === "gestures" && (
@@ -271,16 +317,8 @@ export default function ExperienceScreen({
           </p>
         )}
 
-        {experience === "games" && gameStatus === "finished" && (
-          <p className="experience-note">
-            Last round: {gameScore} {gameScore === 1 ? "point" : "points"}.
-          </p>
-        )}
-
         <ExperienceActions
           experience={experience}
-          gameStatus={gameStatus}
-          onLaunchGame={onLaunchGame}
           onStartGestures={onStartGestures}
           onOpenStudio={onOpenStudio}
         />
