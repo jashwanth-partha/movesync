@@ -1,0 +1,1 @@
+Follow AGENTS.md and IMPLEMENTATION_PLAN.md first. docs/ARCHITECTURE.md is target direction only. Use Windows CMD syntax for terminal commands. Use the ui-ux-pro-max skill in .github/prompts/ui-ux-pro-max for UI rules only; keep tokens.css colours and fonts.
