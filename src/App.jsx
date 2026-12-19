@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import * as THREE from "three";
 
@@ -36,6 +42,8 @@ import "./features/games/index.js";
 import { createGameController } from "./features/games/gameRegistry";
 import { LivingWorldAdapter } from "./features/games/worldAdapter";
 import { CLOCKWORK_GROVE_READY } from "./features/games/clockwork-grove/clockworkGrove";
+import { progressStore } from "./shared/progress/progressStore.mjs";
+import { HOOP_DROP_DURATION_SECONDS } from "./features/games/hoopDrop/hoopDropLogic.mjs";
 
 const EXPERIENCE_IDS = [
   "home",
@@ -350,6 +358,8 @@ function App() {
 
   const gameControllerRef = useRef(null);
 
+  const hoopDropControllerRef = useRef(null);
+
   const worldAdapterRef = useRef(null);
 
   const [gameStatus, setGameStatus] = useState("idle");
@@ -367,6 +377,22 @@ function App() {
     mirrorsAligned: [false, false],
     message: "Start The Sleeping Grove to wake the grove.",
   });
+
+  const [activeGameId, setActiveGameId] = useState("clockwork-grove");
+  const activeGameIdRef = useRef(activeGameId);
+  activeGameIdRef.current = activeGameId;
+  const [hoopDropStatus, setHoopDropStatus] = useState("idle");
+  const [hoopDropSnapshot, setHoopDropSnapshot] = useState({
+    score: 0,
+    remainingSeconds: HOOP_DROP_DURATION_SECONDS,
+    spotIndex: 0,
+    message: "Drag a plaything into the glowing hoop.",
+    bestScore: 0,
+  });
+  const progressSnapshot = useSyncExternalStore(
+    progressStore.subscribe,
+    progressStore.getSnapshot,
+  );
 
   const [cameraOn, setCameraOn] = useState(false);
 
@@ -813,6 +839,34 @@ function App() {
       }
     });
 
+    hoopDropControllerRef.current = createGameController("hoop-drop", {
+      worldInterface: new LivingWorldAdapter(api),
+    });
+    const hoopDrop = hoopDropControllerRef.current;
+    hoopDrop.onTimerChange = setHoopDropSnapshot;
+    const unsubscribeHoopDrop = hoopDrop.subscribe((event) => {
+      if (event.type === "game.score" && event.data) {
+        setHoopDropSnapshot(hoopDrop.getSnapshot());
+        if (event.data.message) setMessage(event.data.message);
+      }
+      if (event.type === "game.start" || event.type === "game.resume") {
+        setHoopDropStatus("playing");
+        setHoopDropSnapshot(hoopDrop.getSnapshot());
+      }
+      if (event.type === "game.pause") {
+        setHoopDropStatus("paused");
+        setHoopDropSnapshot(hoopDrop.getSnapshot());
+      }
+      if (event.type === "game.reset" || event.type === "game.replay") {
+        setHoopDropStatus("idle");
+        setHoopDropSnapshot(hoopDrop.getSnapshot());
+      }
+      if (event.type === "game.finish") {
+        setHoopDropStatus("finished");
+        setHoopDropSnapshot(hoopDrop.getSnapshot());
+      }
+    });
+
     const raycaster = new THREE.Raycaster();
 
     const pointer = new THREE.Vector2();
@@ -990,6 +1044,16 @@ function App() {
       setMessage("Perfect. Keep creating!");
       if (event.type === "pointerup" && experienceRef.current === "world") {
         if (
+          target.userData.kind === "toy" &&
+          moved &&
+          activeGameIdRef.current === "hoop-drop" &&
+          hoopDropControllerRef.current?.handleToyDrop(target)
+        ) {
+          setMessage(
+            "Plaything dropped. Let it settle inside the hoop to score.",
+          );
+        }
+        if (
           target.userData.kind === "creature" &&
           target.userData.creatureId === "bot" &&
           !moved &&
@@ -999,6 +1063,7 @@ function App() {
         } else if (
           target.userData.kind === "toy" &&
           moved &&
+          activeGameIdRef.current !== "hoop-drop" &&
           startTikuHop(api, reducedMotion.matches)
         ) {
           setMessage("Tiku hops over to nudge the nearest plaything.");
@@ -1487,6 +1552,7 @@ function App() {
       }
 
       gameControllerRef.current?.update(delta, elapsed);
+      hoopDropControllerRef.current?.update(delta, elapsed);
 
       renderer.render(scene, camera);
     };
@@ -1526,13 +1592,6 @@ function App() {
 
       renderer.domElement.removeEventListener("pointercancel", onPointerUp);
 
-      disposeObjectResources(scene);
-
-      renderer.dispose();
-
-      if (renderer.domElement.parentNode === host)
-        host.removeChild(renderer.domElement);
-
       sceneReadyRef.current = false;
       sceneApi.current = null;
 
@@ -1542,11 +1601,23 @@ function App() {
 
       gameControllerRef.current = null;
 
+      hoopDropControllerRef.current?.dispose();
+
+      hoopDropControllerRef.current = null;
+
       worldAdapterRef.current?.dispose();
 
       worldAdapterRef.current = null;
 
+      disposeObjectResources(scene);
+
+      renderer.dispose();
+
+      if (renderer.domElement.parentNode === host)
+        host.removeChild(renderer.domElement);
+
       unsubscribe();
+      unsubscribeHoopDrop();
     };
   }, [loadedWorld, queueWorldSave, updateStatus]);
 
@@ -2104,6 +2175,18 @@ function App() {
               releasedObject.userData.kind === "toy" &&
               drag.moved &&
               experienceRef.current === "world" &&
+              activeGameIdRef.current === "hoop-drop" &&
+              hoopDropControllerRef.current?.handleToyDrop(releasedObject)
+            ) {
+              setMessage(
+                "Plaything dropped. Let it settle inside the hoop to score.",
+              );
+            }
+            if (
+              releasedObject.userData.kind === "toy" &&
+              drag.moved &&
+              experienceRef.current === "world" &&
+              activeGameIdRef.current !== "hoop-drop" &&
               startTikuHop(api, api.reducedMotion.matches)
             ) {
               setMessage("Tiku hops over to nudge the nearest plaything.");
@@ -2163,6 +2246,34 @@ function App() {
 
   const chosen = CREATURES.find((item) => item.id === selected) || CREATURES[0];
 
+  const cancelTikuToyHop = () => {
+    const api = sceneApi.current;
+    const tiku = api && findCreature(api, "bunny");
+    if (tiku?.userData.characterInteraction?.type === "hop-to-toy") {
+      cancelCharacterInteraction(api, tiku);
+    }
+  };
+
+  const pauseOtherGame = (keepGameId) => {
+    const grove = gameControllerRef.current;
+    if (keepGameId !== "clockwork-grove" && grove?.status === "playing") {
+      grove.pause();
+    }
+
+    const hoopDrop = hoopDropControllerRef.current;
+    if (keepGameId !== "hoop-drop" && hoopDrop) {
+      if (hoopDrop.status === "playing") hoopDrop.pause();
+      hoopDrop.suspend();
+    }
+  };
+
+  const selectGame = (gameId) => {
+    if (gameId !== "clockwork-grove" && gameId !== "hoop-drop") return;
+    if (gameId === "hoop-drop") cancelTikuToyHop();
+    pauseOtherGame(gameId);
+    setActiveGameId(gameId);
+  };
+
   const launchGame = () => {
     if (!sceneApi.current || !gameControllerRef.current) {
       setMessage("Your playground is still loading. Try again in a moment.");
@@ -2174,6 +2285,8 @@ function App() {
       return;
     }
 
+    pauseOtherGame("clockwork-grove");
+    setActiveGameId("clockwork-grove");
     const game = gameControllerRef.current;
 
     if (game.status === "paused") {
@@ -2230,6 +2343,50 @@ function App() {
     setMessage(abilityMessage);
   };
 
+  const startHoopDrop = () => {
+    const game = hoopDropControllerRef.current;
+    if (!sceneApi.current || !game) {
+      setMessage("The Living World is still loading. Try again in a moment.");
+      return;
+    }
+
+    cancelTikuToyHop();
+    pauseOtherGame("hoop-drop");
+    setActiveGameId("hoop-drop");
+    setActivePanel("game");
+    if (game.status === "paused") {
+      game.resume();
+    } else if (game.status !== "playing") {
+      game.start();
+    }
+  };
+
+  const pauseHoopDrop = () => {
+    const game = hoopDropControllerRef.current;
+    if (!game) return;
+
+    setActiveGameId("hoop-drop");
+    if (game.status === "playing") game.pause();
+    else if (game.status === "paused") game.resume();
+  };
+
+  const resetHoopDrop = () => {
+    const game = hoopDropControllerRef.current;
+    if (!game) return;
+
+    setActiveGameId("hoop-drop");
+    game.reset();
+  };
+
+  const replayHoopDrop = () => {
+    const game = hoopDropControllerRef.current;
+    if (!game) return;
+
+    pauseOtherGame("hoop-drop");
+    setActiveGameId("hoop-drop");
+    game.replay();
+  };
+
   useEffect(() => {
     if (experience === "world") return;
 
@@ -2264,6 +2421,15 @@ function App() {
       setGameStatus("paused");
       setMessage("The Clockwork Grove paused while you explore elsewhere.");
     }
+
+    const hoopDrop = hoopDropControllerRef.current;
+    if (hoopDrop) {
+      if (hoopDrop.status === "playing") {
+        hoopDrop.pause();
+        setMessage("Hoop Drop paused while you explore elsewhere.");
+      }
+      hoopDrop.suspend();
+    }
   }, [
     cameraOn,
     experience,
@@ -2273,7 +2439,14 @@ function App() {
     trackingOn,
   ]);
 
-  const launchGameFromHub = () => {
+  const launchGameFromHub = (gameId = "clockwork-grove") => {
+    if (gameId === "hoop-drop") {
+      setActivePanel("game");
+      navigateExperience("world");
+      startHoopDrop();
+      return;
+    }
+
     if (!CLOCKWORK_GROVE_READY) {
       setMessage("The Clockwork Grove is coming soon.");
       return;
@@ -2281,14 +2454,7 @@ function App() {
 
     setActivePanel("game");
     navigateExperience("world");
-
-    const game = gameControllerRef.current;
-
-    if (game && game.status === "paused") {
-      game.resume();
-    } else if (!game || game.status !== "playing") {
-      launchGame();
-    }
+    launchGame();
   };
 
   const startGesturesFromHub = () => {
@@ -2301,6 +2467,11 @@ function App() {
     setActivePanel("studio");
     navigateExperience("world");
   };
+
+  const hasToys =
+    sceneApi.current?.objects.some(
+      (object) => object.userData.kind === "toy",
+    ) ?? false;
 
   return (
     <AppShell
@@ -2341,8 +2512,18 @@ function App() {
         gameStatus={gameStatus}
         gameScore={gameScore}
         gameSnapshot={gameSnapshot}
+        activeGameId={activeGameId}
+        onSelectGame={selectGame}
+        hoopDropStatus={hoopDropStatus}
+        hoopDropSnapshot={hoopDropSnapshot}
+        progressSnapshot={progressSnapshot}
+        hasToys={hasToys}
         startCamera={startCamera}
         startGame={launchGame}
+        startHoopDrop={startHoopDrop}
+        pauseHoopDrop={pauseHoopDrop}
+        resetHoopDrop={resetHoopDrop}
+        replayHoopDrop={replayHoopDrop}
         useGroveAbility={useGroveAbility}
         pauseGame={pauseGame}
         resetGame={resetGame}

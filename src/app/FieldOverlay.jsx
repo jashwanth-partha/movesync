@@ -103,8 +103,18 @@ function FieldOverlay({
   gameStatus,
   gameScore,
   gameSnapshot,
+  activeGameId,
+  onSelectGame,
+  hoopDropStatus,
+  hoopDropSnapshot,
+  progressSnapshot,
+  hasToys,
   startCamera,
   startGame,
+  startHoopDrop,
+  pauseHoopDrop,
+  resetHoopDrop,
+  replayHoopDrop,
   useGroveAbility,
   pauseGame,
   resetGame,
@@ -369,66 +379,190 @@ function FieldOverlay({
           )}
 
           {activePanel === "game" && (
-            <section className="game-controls" aria-label="The Clockwork Grove controls">
-              <div className="game-scoreline grove-scoreline">
-                <div><span>Grove restored</span><strong>{gameScore}<small> / 3</small></strong></div>
-                <div><span>Chapter</span><strong>The Sleeping Grove</strong></div>
+            <section className="game-controls" aria-label="Living World games">
+              <div className="game-switcher" role="group" aria-label="Choose a game">
+                <button
+                  type="button"
+                  className="game-switch"
+                  aria-pressed={activeGameId === "clockwork-grove"}
+                  onClick={() => onSelectGame("clockwork-grove")}
+                >
+                  Sleeping Grove
+                </button>
+                <button
+                  type="button"
+                  className="game-switch"
+                  aria-pressed={activeGameId === "hoop-drop"}
+                  onClick={() => onSelectGame("hoop-drop")}
+                >
+                  Hoop Drop
+                </button>
               </div>
 
-              <ol className="grove-objectives" aria-label="Grove objectives">
-                {gameSnapshot.objectives.map((objective, index) => (
-                  <li
-                    className={index < gameSnapshot.step ? "complete" : index === gameSnapshot.step ? "current" : ""}
-                    key={objective}
-                  >
-                    <span aria-hidden="true">{index < gameSnapshot.step ? "✓" : String(index + 1).padStart(2, "0")}</span>
-                    {objective}
-                  </li>
-                ))}
-              </ol>
-
-              {gameStatus === "idle" || gameStatus === "finished" ? (
-                <button className="game-action" type="button" onClick={startGame}>
-                  {gameStatus === "finished" ? "Play The Sleeping Grove again" : "Begin The Sleeping Grove"}
-                </button>
+              {activeGameId === "hoop-drop" ? (
+                <div className="hoop-drop-controls">
+                  <div className="game-scoreline hoop-drop-scoreline">
+                    <div>
+                      <span>Round score</span>
+                      <strong>{hoopDropSnapshot.score}</strong>
+                    </div>
+                    <div>
+                      <span>Time</span>
+                      <strong>{hoopDropSnapshot.remainingSeconds}s</strong>
+                    </div>
+                  </div>
+                  <p className="game-hint">
+                    Drag a plaything into the glowing hoop. Mouse and touch
+                    work without a camera; optional hand tracking also works.
+                    Only your drop can score.
+                  </p>
+                  {!hasToys && (
+                    <div className="hoop-drop-empty">
+                      <p>
+                        Add a plaything from your Living World to start scoring.
+                      </p>
+                      <button
+                        className="game-action"
+                        type="button"
+                        onClick={() => addToy("sphere")}
+                      >
+                        Add a plaything
+                      </button>
+                    </div>
+                  )}
+                  {hoopDropStatus === "idle" && (
+                    <button
+                      className="game-action"
+                      type="button"
+                      onClick={startHoopDrop}
+                    >
+                      Start 45-second round
+                    </button>
+                  )}
+                  {hoopDropStatus === "playing" && (
+                    <div className="hoop-drop-actions">
+                      <button
+                        className="game-action"
+                        type="button"
+                        onClick={pauseHoopDrop}
+                      >
+                        Pause round
+                      </button>
+                      <button
+                        className="game-reset"
+                        type="button"
+                        onClick={resetHoopDrop}
+                      >
+                        Reset round
+                      </button>
+                    </div>
+                  )}
+                  {hoopDropStatus === "paused" && (
+                    <div className="hoop-drop-actions">
+                      <button
+                        className="game-action"
+                        type="button"
+                        onClick={pauseHoopDrop}
+                      >
+                        Resume round
+                      </button>
+                      <button
+                        className="game-reset"
+                        type="button"
+                        onClick={resetHoopDrop}
+                      >
+                        Reset round
+                      </button>
+                    </div>
+                  )}
+                  {hoopDropStatus === "finished" && (
+                    <div className="hoop-drop-end">
+                      <p role="status">
+                        Round complete: {hoopDropSnapshot.score}{" "}
+                        {hoopDropSnapshot.score === 1 ? "drop" : "drops"}.
+                      </p>
+                      <p>
+                        Best this session:{" "}
+                        {progressSnapshot["hoop-drop"]?.bestScore ?? 0}
+                      </p>
+                      <button
+                        className="game-action"
+                        type="button"
+                        onClick={replayHoopDrop}
+                      >
+                        Play another round
+                      </button>
+                    </div>
+                  )}
+                  {hoopDropStatus !== "finished" && (
+                    <p className="game-hint" aria-live="polite">
+                      {hoopDropSnapshot.message}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <>
-                  <div className="grove-crew" role="group" aria-label="Choose a character">
-                    {CREATURES.map((creature) => (
-                      <button
-                        key={creature.id}
-                        type="button"
-                        className={selected === creature.id ? "grove-crew-member selected" : "grove-crew-member"}
-                        aria-pressed={selected === creature.id}
-                        onClick={() => setSelected(creature.id)}
-                      >
-                        <span className={`focus-portrait portrait-${creature.id}`} aria-hidden="true" />
-                        {creature.name}
-                      </button>
-                    ))}
+                  <div className="game-scoreline grove-scoreline">
+                    <div><span>Grove restored</span><strong>{gameScore}<small> / 3</small></strong></div>
+                    <div><span>Chapter</span><strong>The Sleeping Grove</strong></div>
                   </div>
-                  <button
-                    className="game-action grove-ability"
-                    type="button"
-                    onClick={useGroveAbility}
-                    disabled={gameStatus !== "playing"}
-                  >
-                    {selectedAbility}
-                    <span>{CREATURES.find((creature) => creature.id === selected)?.name}</span>
-                  </button>
-                  <p className="game-hint" aria-live="polite">{gameSnapshot.message}</p>
-                  <button className="game-reset" type="button" onClick={pauseGame}>
-                    {gameStatus === "paused" ? "Resume the game" : "Pause the game"}
-                  </button>
+
+                  <ol className="grove-objectives" aria-label="Grove objectives">
+                    {gameSnapshot.objectives.map((objective, index) => (
+                      <li
+                        className={index < gameSnapshot.step ? "complete" : index === gameSnapshot.step ? "current" : ""}
+                        key={objective}
+                      >
+                        <span aria-hidden="true">{index < gameSnapshot.step ? "✓" : String(index + 1).padStart(2, "0")}</span>
+                        {objective}
+                      </li>
+                    ))}
+                  </ol>
+
+                  {gameStatus === "idle" || gameStatus === "finished" ? (
+                    <button className="game-action" type="button" onClick={startGame}>
+                      {gameStatus === "finished" ? "Play The Sleeping Grove again" : "Begin The Sleeping Grove"}
+                    </button>
+                  ) : (
+                    <>
+                      <div className="grove-crew" role="group" aria-label="Choose a character">
+                        {CREATURES.map((creature) => (
+                          <button
+                            key={creature.id}
+                            type="button"
+                            className={selected === creature.id ? "grove-crew-member selected" : "grove-crew-member"}
+                            aria-pressed={selected === creature.id}
+                            onClick={() => setSelected(creature.id)}
+                          >
+                            <span className={`focus-portrait portrait-${creature.id}`} aria-hidden="true" />
+                            {creature.name}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        className="game-action grove-ability"
+                        type="button"
+                        onClick={useGroveAbility}
+                        disabled={gameStatus !== "playing"}
+                      >
+                        {selectedAbility}
+                        <span>{CREATURES.find((creature) => creature.id === selected)?.name}</span>
+                      </button>
+                      <p className="game-hint" aria-live="polite">{gameSnapshot.message}</p>
+                      <button className="game-reset" type="button" onClick={pauseGame}>
+                        {gameStatus === "paused" ? "Resume the game" : "Pause the game"}
+                      </button>
+                    </>
+                  )}
+                  {gameStatus === "finished" && (
+                    <p className="game-hint grove-completion" role="status">
+                      The Groveheart is glowing again. You solved it together!
+                    </p>
+                  )}
+                  {gameStatus !== "idle" && (
+                    <button className="game-reset" type="button" onClick={resetGame}>Reset chapter</button>
+                  )}
                 </>
-              )}
-              {gameStatus === "finished" && (
-                <p className="game-hint grove-completion" role="status">
-                  The Groveheart is glowing again. You solved it together!
-                </p>
-              )}
-              {gameStatus !== "idle" && (
-                <button className="game-reset" type="button" onClick={resetGame}>Reset chapter</button>
               )}
             </section>
           )}
