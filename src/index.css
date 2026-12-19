@@ -1751,12 +1751,131 @@ button:disabled {
   line-height: 0.98;
 }
 
+.experience-screen--home .experience-panel {
+  width: min(1120px, 100%);
+  max-height: calc(100% - 8px);
+}
+
+.experience-screen--home .experience-panel h1,
+.experience-screen--home .experience-description {
+  max-width: 720px;
+}
+
 .experience-description {
   max-width: 450px;
   margin: 18px 0 0;
   color: var(--color-text-secondary);
   font-size: 14px;
   line-height: 1.7;
+}
+
+.hub-experiences {
+  margin-top: 24px;
+}
+
+.hub-experiences h2 {
+  margin: 0 0 12px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hub-experience-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hub-experience-card {
+  display: flex;
+  min-width: 0;
+  min-height: 172px;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-top: 3px solid var(--color-accent);
+  border-radius: 10px;
+  background: var(--color-background);
+}
+
+.hub-experience-card.is-unavailable {
+  border-top-color: var(--color-play);
+}
+
+.hub-experience-card-heading {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hub-experience-card h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.hub-experience-status {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.hub-experience-card p {
+  margin: 10px 0 14px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hub-experience-action {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 9px;
+  margin-top: auto;
+  padding: 0 12px;
+  border: 1px solid var(--color-action);
+  border-radius: 7px;
+  color: var(--color-surface);
+  background: var(--color-action);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast),
+    border-color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.hub-experience-action:hover {
+  border-color: #244b38;
+  background: #244b38;
+}
+
+.hub-experience-action:active {
+  transform: translateY(1px);
+}
+
+.hub-experience-action span {
+  color: var(--color-gesture);
+  font-size: 15px;
 }
 
 .hub-residents {

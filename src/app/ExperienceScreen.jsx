@@ -123,6 +123,41 @@ function ExperienceActions({
   );
 }
 
+function HubExperienceCard({
+  title,
+  description,
+  status,
+  actionLabel,
+  href,
+  onClick,
+  unavailable = false,
+}) {
+  return (
+    <article
+      className={`hub-experience-card${unavailable ? " is-unavailable" : ""}`}
+    >
+      <div className="hub-experience-card-heading">
+        <h3>{title}</h3>
+        <span className="hub-experience-status">{status}</span>
+      </div>
+      <p>{description}</p>
+      {href ? (
+        <a className="hub-experience-action" href={href}>
+          {actionLabel} <span aria-hidden="true">↗</span>
+        </a>
+      ) : (
+        <button
+          className="hub-experience-action"
+          type="button"
+          onClick={onClick}
+        >
+          {actionLabel} <span aria-hidden="true">↗</span>
+        </button>
+      )}
+    </article>
+  );
+}
+
 export default function ExperienceScreen({
   experience,
   gameStatus,
@@ -149,23 +184,73 @@ export default function ExperienceScreen({
         <p className="experience-description">{copy.description}</p>
 
         {experience === "home" && (
-          <div className="hub-residents" aria-label="Meet the MoveSync friends">
-            {CREATURES.map((creature, index) => (
-              <div className="hub-resident" key={creature.id}>
-                <span
-                  className={`resident-portrait portrait-${creature.id}`}
-                  aria-hidden="true"
-                >
-                  <span>{String(index + 1).padStart(2, "0")}</span>
-                  <i />
-                </span>
-                <span className="hub-resident-copy">
-                  <strong>{creature.name}</strong>
-                  <small>{creature.description}</small>
-                </span>
+          <>
+            <section className="hub-experiences" aria-labelledby="hub-experiences-title">
+              <h2 id="hub-experiences-title">Choose your next little adventure</h2>
+              <div className="hub-experience-grid">
+                <HubExperienceCard
+                  title="Living World"
+                  description="Explore with Piku, Tiku, and Miku in their interactive world."
+                  status="Available"
+                  actionLabel="Explore the world"
+                  href="#world"
+                />
+                <HubExperienceCard
+                  title="The Clockwork Grove: The Sleeping Grove"
+                  description={EXPERIENCE_COPY.games.description}
+                  status={gameStatus === "paused" ? "Resume" : "Available"}
+                  actionLabel={
+                    gameStatus === "paused"
+                      ? "Resume the Grove"
+                      : gameStatus === "playing"
+                        ? "Open the Grove"
+                        : "Play the Grove"
+                  }
+                  onClick={onLaunchGame}
+                />
+                <HubExperienceCard
+                  title="Gesture play"
+                  description={EXPERIENCE_COPY.gestures.description}
+                  status="Available"
+                  actionLabel="Explore hand play"
+                  href="#gestures"
+                />
+                <HubExperienceCard
+                  title="Creative Studio"
+                  description={EXPERIENCE_COPY.studio.description}
+                  status="Available"
+                  actionLabel="Open Studio"
+                  href="#studio"
+                />
+                <HubExperienceCard
+                  title="AI Companion"
+                  description="Not available yet: no secure chat service is connected."
+                  status="Not available yet"
+                  actionLabel="View availability"
+                  href="#companion"
+                  unavailable
+                />
               </div>
-            ))}
-          </div>
+            </section>
+
+            <div className="hub-residents" aria-label="Meet the MoveSync friends">
+              {CREATURES.map((creature, index) => (
+                <div className="hub-resident" key={creature.id}>
+                  <span
+                    className={`resident-portrait portrait-${creature.id}`}
+                    aria-hidden="true"
+                  >
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                    <i />
+                  </span>
+                  <span className="hub-resident-copy">
+                    <strong>{creature.name}</strong>
+                    <small>{creature.description}</small>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
 
         {experience === "games" && (
