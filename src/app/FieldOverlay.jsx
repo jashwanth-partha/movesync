@@ -24,9 +24,10 @@ const PANEL_COPY = {
     description: "Choose a color and set the scale of your next plaything.",
   },
   game: {
-    eyebrow: "A SMALL GAME IN THE FIELD",
-    title: "Star Catcher",
-    description: "Guide any friend or plaything into the light.",
+    eyebrow: "THE CLOCKWORK GROVE / CHAPTER ONE",
+    title: "The Sleeping Grove",
+    description:
+      "Wake the grove by bouncing a gear, ringing a high switch, and redirecting hidden energy with Piku, Tiku, and Miku.",
   },
 };
 
@@ -101,11 +102,12 @@ function FieldOverlay({
   setStudioScale,
   gameStatus,
   gameScore,
-  gameTime,
+  gameSnapshot,
   startCamera,
-  startStarCatcher,
-  pauseStarCatcher,
-  resetStarCatcher,
+  startGame,
+  useGroveAbility,
+  pauseGame,
+  resetGame,
   resetLivingWorld,
   cameraVideoRef,
   sceneMountRef,
@@ -127,6 +129,12 @@ function FieldOverlay({
     setSelected(creature.id);
     setMessage(`${creature.name} is in focus.`);
   };
+  const abilityLabels = {
+    blob: "Bounce the gear",
+    bunny: "Hop to the switch",
+    bot: gameSnapshot?.scanned ? "Scan again" : "Scan the conduit",
+  };
+  const selectedAbility = abilityLabels[selected] || "Use character ability";
 
   return (
     <div
@@ -361,42 +369,67 @@ function FieldOverlay({
           )}
 
           {activePanel === "game" && (
-            <section className="game-controls" aria-label="Star Catcher controls">
-              <div className="game-scoreline">
-                <div><span>Stars</span><strong>{gameScore}</strong></div>
-                <div><span>Time</span><strong className={gameTime <= 10 ? "star-time-warning" : ""}>{gameTime}<small>s</small></strong></div>
+            <section className="game-controls" aria-label="The Clockwork Grove controls">
+              <div className="game-scoreline grove-scoreline">
+                <div><span>Grove restored</span><strong>{gameScore}<small> / 3</small></strong></div>
+                <div><span>Chapter</span><strong>The Sleeping Grove</strong></div>
               </div>
-              <div
-                className="star-progress"
-                role="progressbar"
-                aria-label="Star Catcher time remaining"
-                aria-valuemin="0"
-                aria-valuemax="60"
-                aria-valuenow={gameTime}
-              >
-                <span style={{ width: `${(gameTime / 60) * 100}%` }} />
-              </div>
-              {gameStatus === "playing" ? (
-                <button className="game-action" type="button" onClick={pauseStarCatcher}>Pause the game</button>
-              ) : gameStatus === "paused" ? (
-                <button className="game-action" type="button" onClick={pauseStarCatcher}>Resume the game</button>
-              ) : (
-                <button className="game-action" type="button" onClick={startStarCatcher}>
-                  {gameStatus === "finished" ? "Play another round" : "Begin Star Catcher"}
+
+              <ol className="grove-objectives" aria-label="Grove objectives">
+                {gameSnapshot.objectives.map((objective, index) => (
+                  <li
+                    className={index < gameSnapshot.step ? "complete" : index === gameSnapshot.step ? "current" : ""}
+                    key={objective}
+                  >
+                    <span aria-hidden="true">{index < gameSnapshot.step ? "✓" : String(index + 1).padStart(2, "0")}</span>
+                    {objective}
+                  </li>
+                ))}
+              </ol>
+
+              {gameStatus === "idle" || gameStatus === "finished" ? (
+                <button className="game-action" type="button" onClick={startGame}>
+                  {gameStatus === "finished" ? "Play The Sleeping Grove again" : "Begin The Sleeping Grove"}
                 </button>
+              ) : (
+                <>
+                  <div className="grove-crew" role="group" aria-label="Choose a character">
+                    {CREATURES.map((creature) => (
+                      <button
+                        key={creature.id}
+                        type="button"
+                        className={selected === creature.id ? "grove-crew-member selected" : "grove-crew-member"}
+                        aria-pressed={selected === creature.id}
+                        onClick={() => setSelected(creature.id)}
+                      >
+                        <span className={`focus-portrait portrait-${creature.id}`} aria-hidden="true" />
+                        {creature.name}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className="game-action grove-ability"
+                    type="button"
+                    onClick={useGroveAbility}
+                    disabled={gameStatus !== "playing"}
+                  >
+                    {selectedAbility}
+                    <span>{CREATURES.find((creature) => creature.id === selected)?.name}</span>
+                  </button>
+                  <p className="game-hint" aria-live="polite">{gameSnapshot.message}</p>
+                  <button className="game-reset" type="button" onClick={pauseGame}>
+                    {gameStatus === "paused" ? "Resume the game" : "Pause the game"}
+                  </button>
+                </>
+              )}
+              {gameStatus === "finished" && (
+                <p className="game-hint grove-completion" role="status">
+                  The Groveheart is glowing again. You solved it together!
+                </p>
               )}
               {gameStatus !== "idle" && (
-                <button className="game-reset" type="button" onClick={resetStarCatcher}>Reset round</button>
+                <button className="game-reset" type="button" onClick={resetGame}>Reset chapter</button>
               )}
-              <p className="game-hint">
-                {gameStatus === "playing"
-                  ? "Move anything in the field into the glowing star."
-                  : gameStatus === "paused"
-                    ? "Your game is paused."
-                    : gameStatus === "finished"
-                      ? `You found ${gameScore} ${gameScore === 1 ? "star" : "stars"}.`
-                      : "A gentle challenge. Every companion and plaything can help."}
-              </p>
             </section>
           )}
         </aside>

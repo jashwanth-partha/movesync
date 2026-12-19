@@ -8,10 +8,10 @@ const EXPERIENCE_COPY = {
       "MoveSync is a little world of entertainment for the in-between moments. Meet Piku, Tiku, and Miku in a living world made for curious detours, playful discoveries, and the occasional bright little chase.",
   },
   games: {
-    eyebrow: "PLAY / THE LIVING WORLD",
-    title: "A bright little chase.",
+    eyebrow: "PLAY / THE CLOCKWORK GROVE",
+    title: "The Sleeping Grove",
     description:
-      "Star Catcher is ready to play: guide a companion or plaything into the glowing star before the 60-second round ends.",
+      "Help Piku bounce the brass gear, send Tiku to a raised bell-switch, and let Miku reveal and redirect the hidden energy path.",
   },
   gestures: {
     eyebrow: "MOVE / YOUR WAY",
@@ -56,10 +56,10 @@ function ExperienceActions({
   if (experience === "games") {
     const gameActionLabel =
       gameStatus === "paused"
-        ? "Resume Star Catcher"
+        ? "Resume The Clockwork Grove"
         : gameStatus === "playing"
-          ? "Return to Star Catcher"
-          : "Play Star Catcher";
+          ? "Return to The Clockwork Grove"
+          : "Play The Clockwork Grove";
 
     return (
       <div className="experience-actions">
@@ -170,9 +170,9 @@ export default function ExperienceScreen({
 
         {experience === "games" && (
           <div className="experience-detail">
-            <span>60 seconds</span>
+            <span>Three linked character puzzles</span>
             <i aria-hidden="true" />
-            <span>Pointer, touch, or optional hand control</span>
+            <span>Pointer and touch controls</span>
           </div>
         )}
 
@@ -199,7 +199,7 @@ export default function ExperienceScreen({
 
         {experience === "games" && gameStatus === "finished" && (
           <p className="experience-note">
-            Last round: {gameScore} {gameScore === 1 ? "star" : "stars"}.
+            Last round: {gameScore} {gameScore === 1 ? "point" : "points"}.
           </p>
         )}
 

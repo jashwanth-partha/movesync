@@ -1142,6 +1142,114 @@ button:disabled {
   line-height: 1.5;
 }
 
+.grove-scoreline {
+  justify-content: space-between;
+}
+
+.grove-scoreline > div:last-child strong {
+  font-family: var(--font-interface);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.grove-objectives {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.grove-objectives li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.grove-objectives li > span {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+.grove-objectives li.current {
+  color: var(--color-action);
+  font-weight: 650;
+}
+
+.grove-objectives li.current > span {
+  border-color: var(--color-action);
+}
+
+.grove-objectives li.complete {
+  color: #527b65;
+}
+
+.grove-objectives li.complete > span {
+  border-color: #9dc9aa;
+  color: #527b65;
+  background: #e8f1e5;
+}
+
+.grove-crew {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.grove-crew-member {
+  display: flex;
+  min-width: 0;
+  min-height: 45px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.grove-crew-member .focus-portrait {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+}
+
+.grove-crew-member.selected {
+  border-color: var(--color-action);
+  color: var(--color-action);
+  background: #edf2e8;
+}
+
+.grove-ability span {
+  margin-left: 6px;
+  opacity: 0.72;
+  font-weight: 500;
+}
+
+.grove-ability:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.grove-completion {
+  color: #527b65;
+  font-weight: 650;
+}
+
 .field-statusline {
   position: absolute;
   z-index: 8;

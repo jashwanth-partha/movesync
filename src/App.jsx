@@ -196,6 +196,18 @@ function App() {
 
   const [gameTime, setGameTime] = useState(0);
 
+  const [gameSnapshot, setGameSnapshot] = useState({
+    step: 0,
+    objectives: [
+      "Piku: bounce the brass gear into its socket",
+      "Tiku: hop to the raised bell-switch",
+      "Miku: scan the dormant conduit to reveal its mechanisms",
+    ],
+    scanned: false,
+    mirrorsAligned: [false, false],
+    message: "Start The Sleeping Grove to wake the grove.",
+  });
+
   const [cameraOn, setCameraOn] = useState(false);
 
   const [trackingOn, setTrackingOn] = useState(false);
@@ -594,10 +606,13 @@ function App() {
     const unsubscribe = gameControllerRef.current.subscribe((event) => {
       if (event.type === "game.score" && event.data) {
         setGameScore(event.data.score ?? 0);
+        setGameSnapshot(gameControllerRef.current.getSnapshot());
+        if (event.data.message) setMessage(event.data.message);
       }
       if (event.type === "game.start") {
         setGameStatus("playing");
         setGameTime(0);
+        setGameSnapshot(gameControllerRef.current.getSnapshot());
       }
       if (event.type === "game.pause") {
         setGameStatus("paused");
@@ -609,6 +624,7 @@ function App() {
         setGameStatus("idle");
         setGameScore(0);
         setGameTime(0);
+        setGameSnapshot(gameControllerRef.current.getSnapshot());
       }
       if (event.type === "game.finish") {
         setGameStatus("finished");
@@ -620,7 +636,7 @@ function App() {
 
     const pointer = new THREE.Vector2();
 
-    const hitObject = (event) => {
+    const updatePointerRay = (event) => {
       const rect = renderer.domElement.getBoundingClientRect();
 
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -628,7 +644,10 @@ function App() {
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(pointer, camera);
+    };
 
+    const hitObject = (event) => {
+      updatePointerRay(event);
       const hits = raycaster.intersectObjects(objects, true);
 
       if (!hits.length) return null;
@@ -645,6 +664,15 @@ function App() {
     const intersection = new THREE.Vector3();
 
     const onPointerDown = (event) => {
+      updatePointerRay(event);
+      if (gameControllerRef.current?.handlePointer(raycaster)) {
+        event.preventDefault();
+        const snapshot = gameControllerRef.current.getSnapshot();
+        setGameSnapshot(snapshot);
+        setMessage(snapshot.message);
+        return;
+      }
+
       const target = hitObject(event);
 
       if (!target) return;
@@ -825,14 +853,18 @@ function App() {
           const speed = personality.pace;
           const range = personality.wander;
 
-          const wanderX = reducedMotion.matches
-            ? data.homeX || 0
-            : (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
+          const wanderX = data.groveHopTarget
+            ? data.groveHopTarget.x
+            : reducedMotion.matches
+              ? data.homeX || 0
+              : (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
 
-          const wanderZ = reducedMotion.matches
-            ? data.homeZ || 0
-            : (data.homeZ || 0) +
-              Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
+          const wanderZ = data.groveHopTarget
+            ? data.groveHopTarget.z
+            : reducedMotion.matches
+              ? data.homeZ || 0
+              : (data.homeZ || 0) +
+                Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
 
           object.position.x +=
             (wanderX - object.position.x) * Math.min(delta * 0.8, 1);
@@ -1074,6 +1106,8 @@ function App() {
           }
         }
       }
+
+      gameControllerRef.current?.update(delta, elapsed);
 
       renderer.render(scene, camera);
     };
@@ -1744,14 +1778,16 @@ function App() {
 
     if (game.status === "paused") {
       game.resume();
+      setGameSnapshot(game.getSnapshot());
       setMessage("The Clockwork Grove resumed.");
       return;
     }
 
     if (game.status !== "playing") {
       game.start();
+      setGameSnapshot(game.getSnapshot());
       setMessage(
-        "The Clockwork Grove is ready. Use Piku, Tiku, and Miku's abilities to solve the grove's puzzles.",
+        "The Sleeping Grove is ready. Complete the three linked character puzzles.",
       );
       return;
     }
@@ -1782,7 +1818,17 @@ function App() {
     setGameStatus("idle");
     setGameScore(0);
     setGameTime(0);
-    setMessage("The Clockwork Grove is ready. Start when you are!");
+    setGameSnapshot(game.getSnapshot());
+    setMessage("The Sleeping Grove is ready. Start when you are!");
+  };
+
+  const useGroveAbility = () => {
+    const game = gameControllerRef.current;
+    if (!game) return;
+    const abilityMessage = game.activate(selected);
+    const snapshot = game.getSnapshot();
+    setGameSnapshot(snapshot);
+    setMessage(abilityMessage);
   };
 
   useEffect(() => {
@@ -1876,9 +1922,10 @@ function App() {
         setStudioScale={setStudioScale}
         gameStatus={gameStatus}
         gameScore={gameScore}
-        gameComingSoon={!CLOCKWORK_GROVE_READY}
+        gameSnapshot={gameSnapshot}
         startCamera={startCamera}
         startGame={launchGame}
+        useGroveAbility={useGroveAbility}
         pauseGame={pauseGame}
         resetGame={resetGame}
         resetLivingWorld={resetLivingWorld}
