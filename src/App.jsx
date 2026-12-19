@@ -398,6 +398,9 @@ function App() {
 
   const [experience, setExperience] = useState(getExperienceFromHash);
 
+  const experienceRef = useRef(experience);
+  experienceRef.current = experience;
+
   const [sceneReady, setSceneReady] = useState(false);
 
   const [persistenceNotice, setPersistenceNotice] = useState(
@@ -842,6 +845,8 @@ function App() {
     const intersection = new THREE.Vector3();
 
     const onPointerDown = (event) => {
+      if (experienceRef.current !== "world") return;
+
       updatePointerRay(event);
       if (gameControllerRef.current?.handlePointer(raycaster)) {
         event.preventDefault();
@@ -889,7 +894,9 @@ function App() {
       target.userData.reactionUntil = performance.now() + 900;
 
       if (target.userData.kind === "creature") {
-        cancelCharacterInteraction(api, target);
+        if (target.userData.creatureId !== "bot") {
+          cancelCharacterInteraction(api, target);
+        }
         setSelected(target.userData.creatureId);
         target.userData.jumpVelocity =
           target.userData.creatureId === "bunny" ? 4.8 : 3.7;
@@ -922,6 +929,13 @@ function App() {
         drag.moved =
           Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >
           8;
+        if (
+          drag.moved &&
+          drag.target.userData.kind === "creature" &&
+          drag.target.userData.creatureId === "bot"
+        ) {
+          cancelCharacterInteraction(api, drag.target);
+        }
       }
 
       const rect = renderer.domElement.getBoundingClientRect();
@@ -952,6 +966,7 @@ function App() {
       if (tap?.pointerId === event.pointerId) {
         groundTap.current = null;
         if (
+          experienceRef.current === "world" &&
           event.type === "pointerup" &&
           !tap.moved &&
           worldPreferences.current?.selected === "blob" &&
@@ -973,7 +988,7 @@ function App() {
       renderer.domElement.style.cursor = "grab";
 
       setMessage("Perfect. Keep creating!");
-      if (event.type === "pointerup") {
+      if (event.type === "pointerup" && experienceRef.current === "world") {
         if (
           target.userData.kind === "creature" &&
           target.userData.creatureId === "bot" &&
@@ -1044,9 +1059,12 @@ function App() {
 
       const now = performance.now();
       const motionScale = getMotionScale(reducedMotion.matches);
-      api.interactionTime += delta;
+      const worldActive = experienceRef.current === "world";
+      if (worldActive) api.interactionTime += delta;
 
-      if (api.lightPulse) {
+      if (worldActive && api.lightPulse) {
+        api.pulseRing.position.x = api.lightPulse.owner.position.x;
+        api.pulseRing.position.z = api.lightPulse.owner.position.z;
         if (api.interactionTime >= api.lightPulse.endsAt) {
           endMikuPulse(api);
         } else if (!reducedMotion.matches) {
@@ -1114,7 +1132,9 @@ function App() {
           const personality = data.personality;
           const speed = personality.pace;
           const range = personality.wander;
-          let interaction = data.characterInteraction;
+          const movementDelta =
+            !worldActive && data.characterInteraction ? 0 : delta;
+          let interaction = worldActive ? data.characterInteraction : null;
 
           if (
             interaction?.type === "curious-drift" &&
@@ -1209,9 +1229,9 @@ function App() {
           // Jump physics
 
           if (data.jumpVelocity > 0 || data.jumpHeight > 0) {
-            data.jumpVelocity -= 9.8 * delta;
+            data.jumpVelocity -= 9.8 * movementDelta;
 
-            data.jumpHeight += data.jumpVelocity * delta;
+            data.jumpHeight += data.jumpVelocity * movementDelta;
 
             if (data.jumpHeight <= 0) {
               data.jumpHeight = 0;
@@ -1993,6 +2013,8 @@ function App() {
                 offsetX: nearest.position.x - floorPoint.x,
 
                 offsetZ: nearest.position.z - floorPoint.z,
+
+                moved: false,
               };
 
               const bounds = new THREE.Box3().setFromObject(nearest);
@@ -2011,6 +2033,7 @@ function App() {
               nearest.userData.reactionUntil = performance.now() + 900;
 
               if (nearest.userData.kind === "creature") {
+                cancelCharacterInteraction(api, nearest);
                 nearest.userData.jumpVelocity =
                   nearest.userData.creatureId === "bunny" ? 4.8 : 3.7;
               } else {
@@ -2048,6 +2071,15 @@ function App() {
               3.5,
             );
 
+            if (
+              Math.hypot(
+                desiredX - target.position.x,
+                desiredZ - target.position.z,
+              ) > 0.02
+            ) {
+              drag.moved = true;
+            }
+
             // Smooth tracking without excessive lag.
 
             target.position.x += (desiredX - target.position.x) * 0.42;
@@ -2056,7 +2088,8 @@ function App() {
 
             updateStatus("Pinch detected · moving object");
           } else if (!pinch && handDrag.current) {
-            const releasedObject = handDrag.current.target;
+            const drag = handDrag.current;
+            const releasedObject = drag.target;
             if (releasedObject.userData.kind === "creature") {
               releasedObject.userData.homeX = releasedObject.position.x;
               releasedObject.userData.homeZ = releasedObject.position.z;
@@ -2067,6 +2100,14 @@ function App() {
             api.selectionHalo.visible = false;
 
             updateStatus("Object released");
+            if (
+              releasedObject.userData.kind === "toy" &&
+              drag.moved &&
+              experienceRef.current === "world" &&
+              startTikuHop(api, api.reducedMotion.matches)
+            ) {
+              setMessage("Tiku hops over to nudge the nearest plaything.");
+            }
           } else if (!handDrag.current) {
             updateStatus("Hand detected · pinch an object to grab");
           }
@@ -2192,6 +2233,18 @@ function App() {
   useEffect(() => {
     if (experience === "world") return;
 
+    const activePointerObject = pointerDrag.current?.target;
+    if (activePointerObject?.userData.kind === "creature") {
+      activePointerObject.userData.homeX = activePointerObject.position.x;
+      activePointerObject.userData.homeZ = activePointerObject.position.z;
+    }
+    if (pointerDrag.current) queueWorldSave();
+    pointerDrag.current = null;
+    groundTap.current = null;
+    if (sceneApi.current?.renderer) {
+      sceneApi.current.renderer.domElement.style.cursor = "default";
+    }
+
     if (
       cameraStream.current ||
       cameraRequest.current !== null ||
@@ -2211,7 +2264,14 @@ function App() {
       setGameStatus("paused");
       setMessage("The Clockwork Grove paused while you explore elsewhere.");
     }
-  }, [cameraOn, experience, mode, stopCamera, trackingOn]);
+  }, [
+    cameraOn,
+    experience,
+    mode,
+    queueWorldSave,
+    stopCamera,
+    trackingOn,
+  ]);
 
   const launchGameFromHub = () => {
     if (!CLOCKWORK_GROVE_READY) {
