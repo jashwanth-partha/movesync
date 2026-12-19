@@ -194,8 +194,6 @@ function App() {
 
   const [gameScore, setGameScore] = useState(0);
 
-  const [gameTime, setGameTime] = useState(0);
-
   const [gameSnapshot, setGameSnapshot] = useState({
     step: 0,
     objectives: [
@@ -611,7 +609,6 @@ function App() {
       }
       if (event.type === "game.start") {
         setGameStatus("playing");
-        setGameTime(0);
         setGameSnapshot(gameControllerRef.current.getSnapshot());
       }
       if (event.type === "game.pause") {
@@ -623,12 +620,10 @@ function App() {
       if (event.type === "game.reset" || event.type === "game.replay") {
         setGameStatus("idle");
         setGameScore(0);
-        setGameTime(0);
         setGameSnapshot(gameControllerRef.current.getSnapshot());
       }
       if (event.type === "game.finish") {
         setGameStatus("finished");
-        setGameTime(0);
       }
     });
 
@@ -1817,7 +1812,6 @@ function App() {
     game.reset();
     setGameStatus("idle");
     setGameScore(0);
-    setGameTime(0);
     setGameSnapshot(game.getSnapshot());
     setMessage("The Sleeping Grove is ready. Start when you are!");
   };
