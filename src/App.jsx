@@ -17,7 +17,11 @@ import {
   makeCreature,
   makeToy,
 } from "./features/playground/scene/actors";
-import { getMotionScale } from "./features/playground/scene/characterBehavior.mjs";
+import {
+  findNearestToy,
+  getMotionScale,
+  isCooldownReady,
+} from "./features/playground/scene/characterBehavior.mjs";
 import {
   createDefaultLivingWorld,
   createLivingWorldObjectId,
@@ -41,6 +45,11 @@ const EXPERIENCE_IDS = [
   "studio",
   "companion",
 ];
+
+const TOY_PULSE_RADIUS = 2.8;
+const TOY_PULSE_DURATION = 1.5;
+const MIKU_PULSE_COOLDOWN = 4;
+const TIKU_HOP_COOLDOWN = 2.6;
 
 function getExperienceFromHash() {
   const route = window.location.hash.slice(1);
@@ -88,6 +97,156 @@ function createSceneObject(worldObject, withMotion = false) {
   object.userData.radius = worldObject.shape === "ring" ? 0.42 : 0.38;
   object.userData.reactionUntil = 0;
   return object;
+}
+
+function findCreature(api, creatureId) {
+  return api.objects.find(
+    (object) =>
+      object.userData.kind === "creature" &&
+      object.userData.creatureId === creatureId,
+  );
+}
+
+function finishCharacterMovement(object, queueWorldSave) {
+  object.userData.homeX = object.position.x;
+  object.userData.homeZ = object.position.z;
+  object.userData.characterInteraction = null;
+  queueWorldSave();
+}
+
+function nudgeToy(tiku, toy) {
+  const dx = toy.position.x - tiku.position.x;
+  const dz = toy.position.z - tiku.position.z;
+  const distance = Math.hypot(dx, dz);
+  const directionX = distance > 0.001 ? dx / distance : 1;
+  const directionZ = distance > 0.001 ? dz / distance : 0;
+
+  toy.userData.vx = (toy.userData.vx || 0) + directionX * 1.6;
+  toy.userData.vz = (toy.userData.vz || 0) + directionZ * 1.6;
+  toy.userData.vy = Math.max(toy.userData.vy || 0, 1.5);
+}
+
+function startCuriousDrift(api, x, z) {
+  const piku = findCreature(api, "blob");
+  if (!piku) return false;
+
+  piku.userData.characterInteraction = {
+    type: "curious-drift",
+    targetX: THREE.MathUtils.clamp(x, -5, 5),
+    targetZ: THREE.MathUtils.clamp(z, -3.5, 3.5),
+    endsAt: api.interactionTime + 3,
+  };
+  return true;
+}
+
+function startTikuHop(api, reducedMotion) {
+  const tiku = findCreature(api, "bunny");
+  if (!tiku) return false;
+
+  const now = api.interactionTime;
+  if (
+    !isCooldownReady(
+      tiku.userData.lastToyHopAt,
+      now,
+      TIKU_HOP_COOLDOWN,
+    )
+  ) {
+    return false;
+  }
+
+  const toy = findNearestToy(tiku.position, api.objects);
+  if (!toy) return false;
+
+  tiku.userData.lastToyHopAt = now;
+  tiku.userData.characterInteraction = {
+    type: "hop-to-toy",
+    toy,
+    endsAt: now + TIKU_HOP_COOLDOWN,
+    nudged: false,
+  };
+  tiku.userData.jumpVelocity = Math.max(
+    tiku.userData.jumpVelocity || 0,
+    reducedMotion ? 2.8 : 4.8,
+  );
+  return true;
+}
+
+function restoreToyPulse(toy) {
+  if (!toy.userData.lightPulseActive) return;
+
+  const material = toy.children[0]?.material;
+  if (material) {
+    material.emissive.setHex(toy.userData.pulseOriginalEmissive);
+    material.emissiveIntensity = toy.userData.pulseOriginalIntensity;
+  }
+
+  delete toy.userData.lightPulseActive;
+  delete toy.userData.pulseOriginalEmissive;
+  delete toy.userData.pulseOriginalIntensity;
+}
+
+function endMikuPulse(api) {
+  if (!api.lightPulse) return;
+
+  api.objects.forEach((object) => {
+    if (object.userData.kind === "toy") restoreToyPulse(object);
+  });
+  api.lightPulse.owner.userData.characterInteraction = null;
+  api.lightPulse = null;
+  api.pulseRing.visible = false;
+  api.pulseRing.material.opacity = 0;
+  api.pulseRing.scale.setScalar(1);
+}
+
+function startMikuPulse(api, miku, reducedMotion) {
+  const now = api.interactionTime;
+  if (
+    !isCooldownReady(
+      miku.userData.lastLightPulseAt,
+      now,
+      MIKU_PULSE_COOLDOWN,
+    )
+  ) {
+    return false;
+  }
+
+  const radiusSquared = TOY_PULSE_RADIUS * TOY_PULSE_RADIUS;
+  api.objects.forEach((object) => {
+    if (object.userData.kind !== "toy") return;
+
+    const dx = object.position.x - miku.position.x;
+    const dz = object.position.z - miku.position.z;
+    if (dx * dx + dz * dz > radiusSquared) return;
+
+    const material = object.children[0]?.material;
+    if (!material) return;
+
+    object.userData.pulseOriginalEmissive = material.emissive.getHex();
+    object.userData.pulseOriginalIntensity = material.emissiveIntensity;
+    object.userData.lightPulseActive = true;
+    material.emissive.setHex(0xd9f27a);
+    material.emissiveIntensity = 0.35;
+  });
+
+  const endsAt = now + TOY_PULSE_DURATION;
+  miku.userData.lastLightPulseAt = now;
+  miku.userData.characterInteraction = { type: "light-pulse" };
+  api.lightPulse = { owner: miku, startedAt: now, endsAt };
+  api.pulseRing.position.set(miku.position.x, 0.04, miku.position.z);
+  api.pulseRing.visible = true;
+  api.pulseRing.scale.setScalar(reducedMotion ? 1 : 0.72);
+  api.pulseRing.material.opacity = reducedMotion ? 0.28 : 0.42;
+  return true;
+}
+
+function cancelCharacterInteraction(api, character) {
+  character.userData.characterInteraction = null;
+  if (
+    character.userData.creatureId === "bot" &&
+    api.lightPulse?.owner === character
+  ) {
+    endMikuPulse(api);
+  }
 }
 
 function getObjectColor(object) {
@@ -178,6 +337,8 @@ function App() {
   const trackingFrame = useRef(null);
 
   const pointerDrag = useRef(null);
+
+  const groundTap = useRef(null);
 
   const handDrag = useRef(null);
 
@@ -411,7 +572,11 @@ function App() {
 
     pointerDrag.current = null;
 
+    groundTap.current = null;
+
     handDrag.current = null;
+
+    endMikuPulse(api);
 
     if (api.selectionHalo) api.selectionHalo.visible = false;
 
@@ -568,6 +733,20 @@ function App() {
 
     scene.add(selectionHalo);
 
+    const pulseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(TOY_PULSE_RADIUS, 0.025, 8, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0xd9f27a,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    pulseRing.rotation.x = -Math.PI / 2;
+    pulseRing.position.y = 0.04;
+    pulseRing.visible = false;
+    scene.add(pulseRing);
+
     const objects = [];
 
     const api = {
@@ -582,6 +761,9 @@ function App() {
       handCursor,
       cursorRing,
       selectionHalo,
+      pulseRing,
+      interactionTime: 0,
+      lightPulse: null,
     };
 
     loadedWorld.world.objects.forEach((worldObject) => {
@@ -671,18 +853,43 @@ function App() {
 
       const target = hitObject(event);
 
-      if (!target) return;
+      if (!target) {
+        if (
+          worldPreferences.current?.selected === "blob" &&
+          raycaster.ray.intersectPlane(plane, intersection)
+        ) {
+          event.preventDefault();
+          renderer.domElement.setPointerCapture?.(event.pointerId);
+          groundTap.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            x: intersection.x,
+            z: intersection.z,
+            moved: false,
+          };
+        }
+        return;
+      }
 
+      groundTap.current = null;
       event.preventDefault();
 
       renderer.domElement.setPointerCapture?.(event.pointerId);
 
-      pointerDrag.current = { target, pointerId: event.pointerId };
+      pointerDrag.current = {
+        target,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+      };
       renderer.domElement.style.cursor = "grabbing";
 
       target.userData.reactionUntil = performance.now() + 900;
 
       if (target.userData.kind === "creature") {
+        cancelCharacterInteraction(api, target);
         setSelected(target.userData.creatureId);
         target.userData.jumpVelocity =
           target.userData.creatureId === "bunny" ? 4.8 : 3.7;
@@ -699,8 +906,22 @@ function App() {
 
     const onPointerMove = (event) => {
       if (!pointerDrag.current) {
+        const tap = groundTap.current;
+        if (tap?.pointerId === event.pointerId && !tap.moved) {
+          tap.moved =
+            Math.hypot(event.clientX - tap.startX, event.clientY - tap.startY) >
+            8;
+        }
         renderer.domElement.style.cursor = hitObject(event) ? "grab" : "default";
         return;
+      }
+
+      const drag = pointerDrag.current;
+      if (drag.pointerId !== event.pointerId) return;
+      if (!drag.moved) {
+        drag.moved =
+          Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >
+          8;
       }
 
       const rect = renderer.domElement.getBoundingClientRect();
@@ -712,13 +933,13 @@ function App() {
       raycaster.setFromCamera(pointer, camera);
 
       if (raycaster.ray.intersectPlane(plane, intersection)) {
-        pointerDrag.current.target.position.x = THREE.MathUtils.clamp(
+        drag.target.position.x = THREE.MathUtils.clamp(
           intersection.x,
           -5,
           5,
         );
 
-        pointerDrag.current.target.position.z = THREE.MathUtils.clamp(
+        drag.target.position.z = THREE.MathUtils.clamp(
           intersection.z,
           -3.5,
           3.5,
@@ -726,19 +947,49 @@ function App() {
       }
     };
 
-    const onPointerUp = () => {
-      if (pointerDrag.current) {
-        const target = pointerDrag.current.target;
-        if (target.userData.kind === "creature") {
-          target.userData.homeX = target.position.x;
-          target.userData.homeZ = target.position.z;
+    const onPointerUp = (event) => {
+      const tap = groundTap.current;
+      if (tap?.pointerId === event.pointerId) {
+        groundTap.current = null;
+        if (
+          event.type === "pointerup" &&
+          !tap.moved &&
+          worldPreferences.current?.selected === "blob" &&
+          startCuriousDrift(api, tap.x, tap.z)
+        ) {
+          setMessage("Piku follows your curiosity.");
         }
-        pointerDrag.current = null;
-        renderer.domElement.style.cursor = "grab";
-
-        setMessage("Perfect. Keep creating!");
-        queueWorldSave();
       }
+
+      const drag = pointerDrag.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+
+      const { target, moved } = drag;
+      if (target.userData.kind === "creature") {
+        target.userData.homeX = target.position.x;
+        target.userData.homeZ = target.position.z;
+      }
+      pointerDrag.current = null;
+      renderer.domElement.style.cursor = "grab";
+
+      setMessage("Perfect. Keep creating!");
+      if (event.type === "pointerup") {
+        if (
+          target.userData.kind === "creature" &&
+          target.userData.creatureId === "bot" &&
+          !moved &&
+          startMikuPulse(api, target, reducedMotion.matches)
+        ) {
+          setMessage("Miku sends a soft light pulse.");
+        } else if (
+          target.userData.kind === "toy" &&
+          moved &&
+          startTikuHop(api, reducedMotion.matches)
+        ) {
+          setMessage("Tiku hops over to nudge the nearest plaything.");
+        }
+      }
+      queueWorldSave();
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
@@ -780,6 +1031,7 @@ function App() {
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     );
+    api.reducedMotion = reducedMotion;
 
     const animate = (timestamp) => {
       animationId = requestAnimationFrame(animate);
@@ -792,6 +1044,19 @@ function App() {
 
       const now = performance.now();
       const motionScale = getMotionScale(reducedMotion.matches);
+      api.interactionTime += delta;
+
+      if (api.lightPulse) {
+        if (api.interactionTime >= api.lightPulse.endsAt) {
+          endMikuPulse(api);
+        } else if (!reducedMotion.matches) {
+          const progress =
+            (api.interactionTime - api.lightPulse.startedAt) /
+            TOY_PULSE_DURATION;
+          api.pulseRing.scale.setScalar(0.72 + progress * 0.28);
+          api.pulseRing.material.opacity = 0.42 * (1 - progress);
+        }
+      }
 
       const focusedObject =
         handDrag.current?.target ||
@@ -849,25 +1114,97 @@ function App() {
           const personality = data.personality;
           const speed = personality.pace;
           const range = personality.wander;
+          let interaction = data.characterInteraction;
+
+          if (
+            interaction?.type === "curious-drift" &&
+            api.interactionTime >= interaction.endsAt
+          ) {
+            finishCharacterMovement(object, queueWorldSave);
+            interaction = null;
+          } else if (
+            interaction?.type === "hop-to-toy" &&
+            (api.interactionTime >= interaction.endsAt ||
+              !interaction.toy.parent)
+          ) {
+            if (!interaction.nudged && interaction.toy.parent) {
+              nudgeToy(object, interaction.toy);
+              interaction.nudged = true;
+            }
+            finishCharacterMovement(object, queueWorldSave);
+            interaction = null;
+          }
+
+          const curiousDrift =
+            interaction?.type === "curious-drift" ? interaction : null;
+          const toyHop =
+            interaction?.type === "hop-to-toy" ? interaction : null;
 
           const wanderX = data.groveHopTarget
             ? data.groveHopTarget.x
-            : reducedMotion.matches
+            : curiousDrift
+              ? curiousDrift.targetX
+              : toyHop
+                ? toyHop.toy.position.x
+                : reducedMotion.matches
               ? data.homeX || 0
               : (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
 
           const wanderZ = data.groveHopTarget
             ? data.groveHopTarget.z
-            : reducedMotion.matches
+            : curiousDrift
+              ? curiousDrift.targetZ
+              : toyHop
+                ? toyHop.toy.position.z
+                : reducedMotion.matches
               ? data.homeZ || 0
               : (data.homeZ || 0) +
                 Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
 
-          object.position.x +=
-            (wanderX - object.position.x) * Math.min(delta * 0.8, 1);
+          if (curiousDrift) {
+            const dx = wanderX - object.position.x;
+            const dz = wanderZ - object.position.z;
+            const distance = Math.hypot(dx, dz);
+            const step =
+              Math.min(
+                distance,
+                (reducedMotion.matches ? 0.35 : 1.25) * delta,
+              );
+            if (distance > 0.001) {
+              object.position.x += (dx / distance) * step;
+              object.position.z += (dz / distance) * step;
+            }
+            if (distance <= step + 0.08) {
+              object.position.x = curiousDrift.targetX;
+              object.position.z = curiousDrift.targetZ;
+              finishCharacterMovement(object, queueWorldSave);
+              interaction = null;
+            }
+          } else {
+            const followRate = toyHop
+              ? reducedMotion.matches
+                ? 1.5
+                : 4.2
+              : 0.8;
+            object.position.x +=
+              (wanderX - object.position.x) * Math.min(delta * followRate, 1);
+            object.position.z +=
+              (wanderZ - object.position.z) * Math.min(delta * followRate, 1);
+          }
 
-          object.position.z +=
-            (wanderZ - object.position.z) * Math.min(delta * 0.8, 1);
+          if (toyHop && toyHop.toy.parent) {
+            const distance = Math.hypot(
+              toyHop.toy.position.x - object.position.x,
+              toyHop.toy.position.z - object.position.z,
+            );
+            if (distance <= 0.6) {
+              if (!toyHop.nudged) {
+                nudgeToy(object, toyHop.toy);
+                toyHop.nudged = true;
+              }
+              finishCharacterMovement(object, queueWorldSave);
+            }
+          }
 
           // Jump physics
 
