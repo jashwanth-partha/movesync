@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
-import { TRAINING_CHALLENGES } from "../../data/challenges";
+import { TRAINING_CHALLENGES } from "./challenges";
 
 import {
   calculateTaskMetrics,
@@ -10,7 +10,7 @@ import {
   distance,
   formatDuration,
   mean,
-} from "../../utils/metrics";
+} from "./metrics";
 
 const WASM_URL =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm";
