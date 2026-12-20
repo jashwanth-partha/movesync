@@ -1,14 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import * as THREE from "three";
-
-import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
 import AppShell from "./app/AppShell";
 import ExperienceScreen from "./app/ExperienceScreen";
@@ -18,16 +10,20 @@ import {
   ENVIRONMENTS,
   MAX_FIELD_OBJECTS,
 } from "./features/playground/data";
+import { disposeObjectResources } from "./features/playground/scene/actors";
+import { getMotionScale } from "./features/playground/scene/characterBehavior.mjs";
 import {
-  disposeObjectResources,
-  makeCreature,
-  makeToy,
-} from "./features/playground/scene/actors";
-import {
-  findNearestToy,
-  getMotionScale,
-  isCooldownReady,
-} from "./features/playground/scene/characterBehavior.mjs";
+  cancelCharacterInteraction,
+  captureLivingWorld,
+  createSceneObject,
+  endMikuPulse,
+  findCreature,
+  startCuriousDrift,
+  startMikuPulse,
+  startTikuHop,
+} from "./features/playground/scene/interactions";
+import { useHashExperience } from "./app/useHashExperience";
+import { useHandTracking } from "./world/useHandTracking";
 import {
   createDefaultLivingWorld,
   createLivingWorldObjectId,
@@ -45,278 +41,6 @@ import { CLOCKWORK_GROVE_READY } from "./features/games/clockwork-grove/clockwor
 import { progressStore } from "./shared/progress/progressStore.mjs";
 import { HOOP_DROP_DURATION_SECONDS } from "./features/games/hoopDrop/hoopDropLogic.mjs";
 
-const EXPERIENCE_IDS = [
-  "home",
-  "world",
-  "games",
-  "gestures",
-  "studio",
-  "companion",
-];
-
-const TOY_PULSE_RADIUS = 2.8;
-const TOY_PULSE_DURATION = 1.5;
-const MIKU_PULSE_COOLDOWN = 4;
-const TIKU_HOP_COOLDOWN = 2.6;
-
-function getExperienceFromHash() {
-  const route = window.location.hash.slice(1);
-
-  if (route === "playground") return "world";
-  return EXPERIENCE_IDS.includes(route) ? route : "home";
-}
-
-function createSceneObject(worldObject, withMotion = false) {
-  const color = Number.parseInt(worldObject.color.slice(1), 16);
-  const object =
-    worldObject.kind === "creature"
-      ? makeCreature(
-          CREATURES.find((creature) => creature.id === worldObject.creatureId).type,
-          color,
-        )
-      : makeToy(color, worldObject.shape);
-
-  object.userData.worldId = worldObject.id;
-  object.userData.phase = Math.random() * Math.PI * 2;
-
-  if (worldObject.kind === "creature") {
-    const creature = CREATURES.find(
-      (item) => item.id === worldObject.creatureId,
-    );
-    object.position.set(worldObject.position.x, 0, worldObject.position.z);
-    object.userData.name = creature.name;
-    object.userData.creatureId = creature.id;
-    object.userData.personality = creature.personality;
-    object.userData.homeX = worldObject.position.x;
-    object.userData.homeZ = worldObject.position.z;
-    object.userData.jumpVelocity = 0;
-    object.userData.jumpHeight = 0;
-    object.userData.reactionUntil = 0;
-    return object;
-  }
-
-  object.position.set(worldObject.position.x, 0.4, worldObject.position.z);
-  object.scale.setScalar(worldObject.scale);
-  object.userData.shape = worldObject.shape;
-  object.userData.vx = withMotion ? (Math.random() - 0.5) * 1.8 : 0;
-  object.userData.vy = withMotion ? 1.4 + Math.random() * 1.2 : 0;
-  object.userData.vz = withMotion ? (Math.random() - 0.5) * 1.8 : 0;
-  object.userData.bounce = 0.58;
-  object.userData.radius = worldObject.shape === "ring" ? 0.42 : 0.38;
-  object.userData.reactionUntil = 0;
-  return object;
-}
-
-function findCreature(api, creatureId) {
-  return api.objects.find(
-    (object) =>
-      object.userData.kind === "creature" &&
-      object.userData.creatureId === creatureId,
-  );
-}
-
-function finishCharacterMovement(object, queueWorldSave) {
-  object.userData.homeX = object.position.x;
-  object.userData.homeZ = object.position.z;
-  object.userData.characterInteraction = null;
-  queueWorldSave();
-}
-
-function nudgeToy(tiku, toy) {
-  const dx = toy.position.x - tiku.position.x;
-  const dz = toy.position.z - tiku.position.z;
-  const distance = Math.hypot(dx, dz);
-  const directionX = distance > 0.001 ? dx / distance : 1;
-  const directionZ = distance > 0.001 ? dz / distance : 0;
-
-  toy.userData.vx = (toy.userData.vx || 0) + directionX * 1.6;
-  toy.userData.vz = (toy.userData.vz || 0) + directionZ * 1.6;
-  toy.userData.vy = Math.max(toy.userData.vy || 0, 1.5);
-}
-
-function startCuriousDrift(api, x, z) {
-  const piku = findCreature(api, "blob");
-  if (!piku) return false;
-
-  piku.userData.characterInteraction = {
-    type: "curious-drift",
-    targetX: THREE.MathUtils.clamp(x, -5, 5),
-    targetZ: THREE.MathUtils.clamp(z, -3.5, 3.5),
-    endsAt: api.interactionTime + 3,
-  };
-  return true;
-}
-
-function startTikuHop(api, reducedMotion) {
-  const tiku = findCreature(api, "bunny");
-  if (!tiku) return false;
-
-  const now = api.interactionTime;
-  if (
-    !isCooldownReady(
-      tiku.userData.lastToyHopAt,
-      now,
-      TIKU_HOP_COOLDOWN,
-    )
-  ) {
-    return false;
-  }
-
-  const toy = findNearestToy(tiku.position, api.objects);
-  if (!toy) return false;
-
-  tiku.userData.lastToyHopAt = now;
-  tiku.userData.characterInteraction = {
-    type: "hop-to-toy",
-    toy,
-    endsAt: now + TIKU_HOP_COOLDOWN,
-    nudged: false,
-  };
-  tiku.userData.jumpVelocity = Math.max(
-    tiku.userData.jumpVelocity || 0,
-    reducedMotion ? 2.8 : 4.8,
-  );
-  return true;
-}
-
-function restoreToyPulse(toy) {
-  if (!toy.userData.lightPulseActive) return;
-
-  const material = toy.children[0]?.material;
-  if (material) {
-    material.emissive.setHex(toy.userData.pulseOriginalEmissive);
-    material.emissiveIntensity = toy.userData.pulseOriginalIntensity;
-  }
-
-  delete toy.userData.lightPulseActive;
-  delete toy.userData.pulseOriginalEmissive;
-  delete toy.userData.pulseOriginalIntensity;
-}
-
-function endMikuPulse(api) {
-  if (!api.lightPulse) return;
-
-  api.objects.forEach((object) => {
-    if (object.userData.kind === "toy") restoreToyPulse(object);
-  });
-  api.lightPulse.owner.userData.characterInteraction = null;
-  api.lightPulse = null;
-  api.pulseRing.visible = false;
-  api.pulseRing.material.opacity = 0;
-  api.pulseRing.scale.setScalar(1);
-}
-
-function startMikuPulse(api, miku, reducedMotion) {
-  const now = api.interactionTime;
-  if (
-    !isCooldownReady(
-      miku.userData.lastLightPulseAt,
-      now,
-      MIKU_PULSE_COOLDOWN,
-    )
-  ) {
-    return false;
-  }
-
-  const radiusSquared = TOY_PULSE_RADIUS * TOY_PULSE_RADIUS;
-  api.objects.forEach((object) => {
-    if (object.userData.kind !== "toy") return;
-
-    const dx = object.position.x - miku.position.x;
-    const dz = object.position.z - miku.position.z;
-    if (dx * dx + dz * dz > radiusSquared) return;
-
-    const material = object.children[0]?.material;
-    if (!material) return;
-
-    object.userData.pulseOriginalEmissive = material.emissive.getHex();
-    object.userData.pulseOriginalIntensity = material.emissiveIntensity;
-    object.userData.lightPulseActive = true;
-    material.emissive.setHex(0xd9f27a);
-    material.emissiveIntensity = 0.35;
-  });
-
-  const endsAt = now + TOY_PULSE_DURATION;
-  miku.userData.lastLightPulseAt = now;
-  miku.userData.characterInteraction = { type: "light-pulse" };
-  api.lightPulse = { owner: miku, startedAt: now, endsAt };
-  api.pulseRing.position.set(miku.position.x, 0.04, miku.position.z);
-  api.pulseRing.visible = true;
-  api.pulseRing.scale.setScalar(reducedMotion ? 1 : 0.72);
-  api.pulseRing.material.opacity = reducedMotion ? 0.28 : 0.42;
-  return true;
-}
-
-function cancelCharacterInteraction(api, character) {
-  character.userData.characterInteraction = null;
-  if (
-    character.userData.creatureId === "bot" &&
-    api.lightPulse?.owner === character
-  ) {
-    endMikuPulse(api);
-  }
-}
-
-function getObjectColor(object) {
-  let color = null;
-  object.traverse((child) => {
-    if (color || !child.isMesh) return;
-
-    const materials = Array.isArray(child.material)
-      ? child.material
-      : [child.material];
-    const tintMaterial = materials.find(
-      (material) => material?.userData?.studioTint,
-    );
-    if (tintMaterial) color = `#${tintMaterial.color.getHexString()}`;
-  });
-  return color;
-}
-
-function captureLivingWorld(api, preferences) {
-  const objects = api.objects.map((object) => {
-    const color = getObjectColor(object);
-    const position =
-      object.userData.kind === "creature"
-        ? {
-            x: object.userData.homeX,
-            y: 0,
-            z: object.userData.homeZ,
-          }
-        : {
-            x: object.position.x,
-            y: 0.4,
-            z: object.position.z,
-          };
-
-    if (object.userData.kind === "creature") {
-      const creature = CREATURES.find(
-        (item) => item.id === object.userData.creatureId,
-      );
-      return {
-        id: object.userData.worldId,
-        kind: "creature",
-        creatureId: creature.id,
-        name: creature.name,
-        modelType: creature.type,
-        color,
-        position,
-      };
-    }
-
-    return {
-      id: object.userData.worldId,
-      kind: "toy",
-      shape: object.userData.shape,
-      color,
-      scale: object.scale.x,
-      position,
-    };
-  });
-
-  return { ...preferences, objects };
-}
-
 function App() {
   const [mode, setMode] = useState("world");
 
@@ -332,25 +56,9 @@ function App() {
 
   const persistenceWritable = useRef(loadedWorld.canSave);
 
-  const handTask = useRef(null);
-
-  const cameraStream = useRef(null);
-
-  const cameraRequestId = useRef(0);
-
-  const cameraRequest = useRef(null);
-
-  const trackingRequestId = useRef(0);
-
-  const trackingFrame = useRef(null);
-
   const pointerDrag = useRef(null);
 
   const groundTap = useRef(null);
-
-  const handDrag = useRef(null);
-
-  const lastHandTime = useRef(0);
 
   const mountRef = useRef(null);
 
@@ -394,12 +102,6 @@ function App() {
     progressStore.getSnapshot,
   );
 
-  const [cameraOn, setCameraOn] = useState(false);
-
-  const [trackingOn, setTrackingOn] = useState(false);
-
-  const [trackingLoading, setTrackingLoading] = useState(false);
-
   const [status, setStatus] = useState("Ready to play");
 
   const [selected, setSelected] = useState(loadedWorld.world.selected);
@@ -412,8 +114,6 @@ function App() {
     loadedWorld.world.objects.length,
   );
 
-  const [handSeen, setHandSeen] = useState(false);
-
   const [studioColor, setStudioColor] = useState(
     loadedWorld.world.studioColor,
   );
@@ -422,23 +122,9 @@ function App() {
 
   const [environment, setEnvironment] = useState(loadedWorld.world.environment);
 
-  const [experience, setExperience] = useState(getExperienceFromHash);
-
-  const experienceRef = useRef(experience);
-  experienceRef.current = experience;
-
-  const [sceneReady, setSceneReady] = useState(false);
-
-  const [persistenceNotice, setPersistenceNotice] = useState(
-    loadedWorld.notice,
-  );
-
-  worldPreferences.current = {
-    environment,
-    selected,
-    studioColor,
-    studioScale,
-  };
+  const updateStatus = useCallback((value) => {
+    setStatus((old) => (old === value ? old : value));
+  }, []);
 
   const flushWorldSave = useCallback(() => {
     if (saveTimer.current) {
@@ -482,34 +168,77 @@ function App() {
     };
   }, [flushWorldSave]);
 
-  useEffect(() => {
-    const syncExperience = () => setExperience(getExperienceFromHash());
-    const initialRoute = window.location.hash.slice(1);
+  const handleToyReleased = useCallback(
+    (api, releasedObject, moved) => {
+      if (!moved) return;
+      if (
+        releasedObject.userData.kind === "toy" &&
+        experienceRef.current === "world" &&
+        activeGameIdRef.current === "hoop-drop" &&
+        hoopDropControllerRef.current?.handleToyDrop(releasedObject)
+      ) {
+        setMessage(
+          "Plaything dropped. Let it settle inside the hoop to score.",
+        );
+        return;
+      }
+      if (
+        releasedObject.userData.kind === "toy" &&
+        experienceRef.current === "world" &&
+        activeGameIdRef.current !== "hoop-drop" &&
+        startTikuHop(api, api.reducedMotion?.matches)
+      ) {
+        setMessage("Tiku hops over to nudge the nearest plaything.");
+      }
+    },
+    [experienceRef, setMessage],
+  );
 
-    if (
-      !EXPERIENCE_IDS.includes(initialRoute) &&
-      initialRoute !== "playground"
-    ) {
-      window.history.replaceState(null, "", "#home");
-    }
+  const videoRef = useRef(null);
 
-    window.addEventListener("hashchange", syncExperience);
-    return () => window.removeEventListener("hashchange", syncExperience);
-  }, []);
+  const {
+    handTask,
+    cameraStream,
+    cameraRequestId,
+    cameraRequest,
+    trackingRequestId,
+    trackingFrame,
+    handDrag,
+    cameraOn,
+    trackingOn,
+    trackingLoading,
+    handSeen,
+    stopCamera,
+    startCamera,
+    startHandTracking,
+  } = useHandTracking({
+    sceneApiRef: sceneApi,
+    videoRef,
+    setMode,
+    updateStatus,
+    setMessage,
+    queueWorldSave,
+    onToyRelease: handleToyReleased,
+  });
 
-  const navigateExperience = useCallback((nextExperience) => {
-    if (!EXPERIENCE_IDS.includes(nextExperience)) return;
+  const [sceneReady, setSceneReady] = useState(false);
 
-    if (window.location.hash === `#${nextExperience}`) {
-      setExperience(nextExperience);
-    } else {
-      window.location.hash = nextExperience;
-    }
-  }, []);
+  const [persistenceNotice, setPersistenceNotice] = useState(
+    loadedWorld.notice,
+  );
 
-  const updateStatus = useCallback((value) => {
-    setStatus((old) => (old === value ? old : value));
-  }, []);
+  worldPreferences.current = {
+    environment,
+    selected,
+    studioColor,
+    studioScale,
+  };
+
+  const {
+    experience,
+    experienceRef,
+    navigateExperience,
+  } = useHashExperience();
 
   const addCreature = useCallback((id) => {
     const api = sceneApi.current;
