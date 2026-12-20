@@ -35,6 +35,15 @@ import {
   saveLivingWorld,
 } from "./features/playground/persistence.mjs";
 import {
+  createStudioCreationId,
+  loadStudioCreations,
+  MAX_STUDIO_CREATIONS,
+  removeStudioCreation,
+  restoreStudioCreation,
+  saveStudioCreations,
+  upsertStudioCreation,
+} from "./features/studio/studioPersistence.mjs";
+import {
   applyFieldEnvironment,
   createFieldEnvironment,
 } from "./features/playground/scene/createFieldEnvironment";
@@ -322,6 +331,8 @@ function App() {
 
   const [loadedWorld] = useState(loadLivingWorld);
 
+  const [studioState, setStudioState] = useState(loadStudioCreations);
+
   const sceneApi = useRef(null);
 
   const sceneReadyRef = useRef(false);
@@ -421,6 +432,8 @@ function App() {
   const [studioScale, setStudioScale] = useState(loadedWorld.world.studioScale);
 
   const [environment, setEnvironment] = useState(loadedWorld.world.environment);
+
+  const [activeStudioCreationId, setActiveStudioCreationId] = useState(null);
 
   const [experience, setExperience] = useState(getExperienceFromHash);
 
@@ -633,6 +646,102 @@ function App() {
     persistenceWritable.current = true;
     queueWorldSave();
   }, [queueWorldSave]);
+
+  const persistStudioCreations = useCallback((creations) => {
+    let notice = studioState.notice;
+    if (studioState.canSave) {
+      const result = saveStudioCreations(creations);
+      notice = result.saved ? null : result.error;
+    }
+
+    setStudioState({
+      creations,
+      canSave: studioState.canSave,
+      notice,
+    });
+    return notice === null;
+  }, [studioState.canSave, studioState.notice]);
+
+  const saveStudioCreation = () => {
+    if (studioState.creations.length >= MAX_STUDIO_CREATIONS) {
+      setMessage(`The Studio is full. Remove a saved creation before adding another.`);
+      return;
+    }
+
+    const creation = {
+      id: createStudioCreationId(),
+      creatureId: selected,
+      color: studioColor,
+      scale: studioScale,
+      environment,
+    };
+    const saved = persistStudioCreations(
+      [...studioState.creations, creation],
+    );
+    setActiveStudioCreationId(creation.id);
+    setMessage(
+      saved
+        ? `${chosen.name}'s creation was saved.`
+        : "The creation is available this visit, but could not be saved.",
+    );
+  };
+
+  const updateStudioCreation = () => {
+    if (!activeStudioCreationId) return;
+
+    const creation = {
+      id: activeStudioCreationId,
+      creatureId: selected,
+      color: studioColor,
+      scale: studioScale,
+      environment,
+    };
+    const saved = persistStudioCreations(
+      upsertStudioCreation(studioState.creations, creation),
+    );
+    setMessage(
+      saved
+        ? `${chosen.name}'s creation was updated.`
+        : "The changes are available this visit, but could not be saved.",
+    );
+  };
+
+  const openStudioCreation = (creationId) => {
+    const creation = restoreStudioCreation(
+      studioState.creations,
+      creationId,
+    );
+    if (!creation) {
+      setMessage("That Studio creation is no longer available.");
+      return;
+    }
+
+    setSelected(creation.creatureId);
+    setStudioColor(creation.color);
+    setStudioScale(creation.scale);
+    setEnvironment(creation.environment);
+    setActiveStudioCreationId(creation.id);
+    const creature = CREATURES.find(
+      (item) => item.id === creation.creatureId,
+    );
+    setMessage(`${creature.name}'s creation is open for editing.`);
+  };
+
+  const deleteStudioCreation = (creationId) => {
+    const creations = removeStudioCreation(
+      studioState.creations,
+      creationId,
+    );
+    const saved = persistStudioCreations(creations);
+    if (activeStudioCreationId === creationId) {
+      setActiveStudioCreationId(null);
+    }
+    setMessage(
+      saved
+        ? "Studio creation removed."
+        : "Creation removed for this visit, but the change could not be saved.",
+    );
+  };
 
   useEffect(() => {
     const host = mountRef.current;
@@ -2472,11 +2581,16 @@ function App() {
     sceneApi.current?.objects.some(
       (object) => object.userData.kind === "toy",
     ) ?? false;
+  const persistenceNotices = [
+    persistenceNotice,
+    progressStore.getPersistenceNotice(),
+    studioState.notice,
+  ].filter(Boolean);
 
   return (
     <AppShell
       experience={experience}
-      persistenceNotice={persistenceNotice}
+      persistenceNotice={[...new Set(persistenceNotices)].join(" ")}
       mode={mode}
       cameraOn={cameraOn}
       cameraPending={cameraRequest.current !== null}
@@ -2509,6 +2623,12 @@ function App() {
         setStudioColor={setStudioColor}
         studioScale={studioScale}
         setStudioScale={setStudioScale}
+        studioCreations={studioState.creations}
+        activeStudioCreationId={activeStudioCreationId}
+        onSaveStudioCreation={saveStudioCreation}
+        onUpdateStudioCreation={updateStudioCreation}
+        onOpenStudioCreation={openStudioCreation}
+        onRemoveStudioCreation={deleteStudioCreation}
         gameStatus={gameStatus}
         gameScore={gameScore}
         gameSnapshot={gameSnapshot}

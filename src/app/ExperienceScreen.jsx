@@ -23,7 +23,7 @@ const EXPERIENCE_COPY = {
     eyebrow: "CREATE / IN THE FIELD",
     title: "Make the field a little more yours.",
     description:
-      "The current Studio lets you recolor a companion and adjust playthings. Changes are session-only; saving creations is not available yet.",
+      "Recolor a companion, choose the world atmosphere and plaything scale, then save creations to reopen and edit later.",
   },
   companion: {
     eyebrow: "A NEW FRIEND IS TAKING SHAPE",
@@ -256,8 +256,8 @@ export default function ExperienceScreen({
               </div>
             </section>
             <p className="experience-note">
-              Game plays, best scores, and completion are session-only and are
-              not saved yet.
+              Game plays, best scores, completion and checkpoints are saved in
+              this browser.
             </p>
 
             <div className="hub-residents" aria-label="Meet the MoveSync friends">
@@ -290,8 +290,8 @@ export default function ExperienceScreen({
               <div className="hub-experience-grid">{renderGameCards()}</div>
             </section>
             <p className="experience-note">
-              Plays, best scores, and completion are kept in memory for this
-              session only; they are not persisted yet.
+              Plays, best scores, completion and checkpoints are saved in this
+              browser.
             </p>
           </>
         )}

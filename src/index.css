@@ -37,7 +37,8 @@ button {
 
 button:focus-visible,
 a:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 3px solid var(--color-gesture);
   outline-offset: 3px;
 }
@@ -1054,6 +1055,128 @@ button:disabled {
   margin: 13px 0 0;
   color: var(--color-text-secondary);
   font-size: 11px;
+}
+
+.studio-setting {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.studio-setting select {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+}
+
+.studio-scale-control {
+  margin-top: 15px;
+}
+
+.studio-save-actions .game-action {
+  margin-top: 12px;
+}
+
+.studio-save-secondary {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-action);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.studio-save-secondary:hover {
+  border-color: var(--color-action);
+  background: rgb(50 93 73 / 5%);
+}
+
+.studio-saved {
+  margin-top: 20px;
+  padding-top: 15px;
+  border-top: 1px solid var(--color-border);
+}
+
+.studio-saved h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-interface);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.studio-creation-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.studio-creation {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.studio-creation .focus-portrait {
+  width: 34px;
+  height: 34px;
+  flex-basis: 34px;
+}
+
+.studio-creation-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 3px;
+}
+
+.studio-creation-copy strong {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-creation-copy small {
+  color: var(--color-text-secondary);
+  font-size: 9px;
+}
+
+.studio-creation-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.studio-creation-open,
+.studio-creation-remove {
+  min-height: 34px;
+  padding: 5px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-action);
+  background: transparent;
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.studio-creation-open:hover,
+.studio-creation-remove:hover {
+  border-color: var(--color-action);
+  background: rgb(50 93 73 / 5%);
 }
 
 .game-scoreline {

@@ -1,6 +1,11 @@
 import { useEffect } from "react";
 
-import { CREATURES, ENVIRONMENTS, MAX_FIELD_OBJECTS } from "../features/playground/data";
+import {
+  CREATURES,
+  ENVIRONMENTS,
+  MAX_FIELD_OBJECTS,
+} from "../features/playground/data";
+import { MAX_STUDIO_CREATIONS } from "../features/studio/studioPersistence.mjs";
 
 const PANEL_COPY = {
   companions: {
@@ -21,7 +26,7 @@ const PANEL_COPY = {
   studio: {
     eyebrow: "THE CREATURE STUDIO",
     title: "Make it yours",
-    description: "Choose a color and set the scale of your next plaything.",
+    description: "Shape a companion, choose its world, and keep a creation to revisit.",
   },
   game: {
     eyebrow: "THE CLOCKWORK GROVE / CHAPTER ONE",
@@ -100,6 +105,12 @@ function FieldOverlay({
   setStudioColor,
   studioScale,
   setStudioScale,
+  studioCreations,
+  activeStudioCreationId,
+  onSaveStudioCreation,
+  onUpdateStudioCreation,
+  onOpenStudioCreation,
+  onRemoveStudioCreation,
   gameStatus,
   gameScore,
   gameSnapshot,
@@ -374,7 +385,103 @@ function FieldOverlay({
                   <span aria-hidden="true">+</span>
                 </label>
               </div>
-              <p className="studio-note">Your next plaything will inherit this color.</p>
+              <label className="studio-setting">
+                <span>World atmosphere</span>
+                <select
+                  value={environment}
+                  onChange={(event) => setEnvironment(event.target.value)}
+                >
+                  {Object.entries(ENVIRONMENTS).map(([key, preset]) => (
+                    <option value={key} key={key}>{preset.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="scale-control studio-scale-control">
+                <span className="scale-heading">
+                  <span>Next plaything scale</span>
+                  <strong>{studioScale.toFixed(2)}×</strong>
+                </span>
+                <input
+                  type="range"
+                  min="0.65"
+                  max="1.6"
+                  step="0.05"
+                  value={studioScale}
+                  onChange={(event) => setStudioScale(Number(event.target.value))}
+                  aria-label="Studio plaything scale"
+                />
+              </label>
+              <p className="studio-note">
+                Your companion color and plaything settings are saved with this creation.
+              </p>
+              <div className="studio-save-actions">
+                {activeStudioCreationId && (
+                  <button
+                    className="game-action"
+                    type="button"
+                    onClick={onUpdateStudioCreation}
+                  >
+                    Save changes
+                  </button>
+                )}
+                <button
+                  className={activeStudioCreationId ? "studio-save-secondary" : "game-action"}
+                  type="button"
+                  onClick={onSaveStudioCreation}
+                  disabled={studioCreations.length >= MAX_STUDIO_CREATIONS}
+                >
+                  Save as new creation
+                </button>
+              </div>
+              <section className="studio-saved" aria-labelledby="studio-saved-title">
+                <h3 id="studio-saved-title">
+                  Saved creations ({studioCreations.length}/{MAX_STUDIO_CREATIONS})
+                </h3>
+                {studioCreations.length === 0 ? (
+                  <p className="studio-note">Your saved creations will appear here.</p>
+                ) : (
+                  <ul className="studio-creation-list">
+                    {studioCreations.map((creation) => {
+                      const creature = CREATURES.find(
+                        (item) => item.id === creation.creatureId,
+                      );
+                      return (
+                        <li className="studio-creation" key={creation.id}>
+                          <span
+                            className={`focus-portrait portrait-${creature.id}`}
+                            style={{ backgroundColor: creation.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="studio-creation-copy">
+                            <strong>{creature.name}</strong>
+                            <small>
+                              {ENVIRONMENTS[creation.environment].name} · {creation.scale.toFixed(2)}×
+                            </small>
+                          </span>
+                          <div className="studio-creation-actions">
+                            <button
+                              className="studio-creation-open"
+                              type="button"
+                              onClick={() => onOpenStudioCreation(creation.id)}
+                              aria-label={`Open and edit ${creature.name} creation`}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="studio-creation-remove"
+                              type="button"
+                              onClick={() => onRemoveStudioCreation(creation.id)}
+                              aria-label={`Remove ${creature.name} creation`}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
             </div>
           )}
 
@@ -482,7 +589,7 @@ function FieldOverlay({
                         {hoopDropSnapshot.score === 1 ? "drop" : "drops"}.
                       </p>
                       <p>
-                        Best this session:{" "}
+                        Best score:{" "}
                         {progressSnapshot["hoop-drop"]?.bestScore ?? 0}
                       </p>
                       <button

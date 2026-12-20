@@ -175,10 +175,11 @@ product above:
 - `TrainingSession`, challenges, and metrics are archived under
   `src/_salvage/`; only landmark and hold-detection maths may be reused. They
   are not active app experiences.
-- Basic Studio controls for focused-character color and next-toy color/scale.
-  The current controls do not save creations.
-- Versioned local storage persists world selection, objects, environment, and
-  Studio color/scale; Grove progress remains session-only.
+- Studio controls for focused-character color and next-toy color/scale, with
+  saved creations that restore the selected character, color, scale setting,
+  and environment.
+- Separate versioned local-storage records persist Living World state, per-game
+  plays/best scores/completion/checkpoints, and Studio creations.
 - Responsive CSS, design tokens, keyboard focus styling, and reduced-motion
   handling in the 3D animation loop.
 
