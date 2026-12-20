@@ -7,8 +7,14 @@ import {
 } from "react";
 
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+import {
+  classifyHandPose,
+  detectHorizontalSwipe,
+  GESTURE_LABELS,
+} from "./shared/hands/handGestures.mjs";
 
 import AppShell from "./app/AppShell";
 import ExperienceScreen from "./app/ExperienceScreen";
@@ -44,15 +50,20 @@ import {
   upsertStudioCreation,
 } from "./features/studio/studioPersistence.mjs";
 import {
+  applyCharacterAppearanceToMesh,
+  clampCharacterScale,
+  mountCharacterAccessory,
+} from "./features/studio/characterStyle";
+import {
   applyFieldEnvironment,
   createFieldEnvironment,
 } from "./features/playground/scene/createFieldEnvironment";
-import "./features/games/index.js";
-import { createGameController } from "./features/games/gameRegistry";
-import { LivingWorldAdapter } from "./features/games/worldAdapter";
-import { CLOCKWORK_GROVE_READY } from "./features/games/clockwork-grove/clockworkGrove";
 import { progressStore } from "./shared/progress/progressStore.mjs";
-import { HOOP_DROP_DURATION_SECONDS } from "./features/games/hoopDrop/hoopDropLogic.mjs";
+import {
+  playBounce,
+  playCelebration,
+  playChime,
+} from "./shared/audio/soundEngine";
 
 const EXPERIENCE_IDS = [
   "home",
@@ -75,8 +86,13 @@ function getExperienceFromHash() {
   return EXPERIENCE_IDS.includes(route) ? route : "home";
 }
 
-function createSceneObject(worldObject, withMotion = false) {
-  const color = Number.parseInt(worldObject.color.slice(1), 16);
+function createSceneObject(worldObject, withMotion = false, appearances = null) {
+  const savedAppearance =
+    worldObject.kind === "creature"
+      ? appearances?.[worldObject.creatureId] ?? null
+      : null;
+  const effectiveHex = savedAppearance?.color || worldObject.color;
+  const color = Number.parseInt(effectiveHex.slice(1), 16);
   const object =
     worldObject.kind === "creature"
       ? makeCreature(
@@ -92,6 +108,7 @@ function createSceneObject(worldObject, withMotion = false) {
     const creature = CREATURES.find(
       (item) => item.id === worldObject.creatureId,
     );
+    const safeScale = clampCharacterScale(savedAppearance?.characterScale ?? 1);
     object.position.set(worldObject.position.x, 0, worldObject.position.z);
     object.userData.name = creature.name;
     object.userData.creatureId = creature.id;
@@ -101,6 +118,19 @@ function createSceneObject(worldObject, withMotion = false) {
     object.userData.jumpVelocity = 0;
     object.userData.jumpHeight = 0;
     object.userData.reactionUntil = 0;
+    object.userData.baseScale = safeScale;
+    object.userData.idleStyle = savedAppearance?.idleStyle || "gentle";
+
+    if (savedAppearance) {
+      applyCharacterAppearanceToMesh(object, {
+        color: effectiveHex,
+        finish: savedAppearance.finish || "satin",
+        characterScale: safeScale,
+      });
+      if (savedAppearance.accessory && savedAppearance.accessory !== "none") {
+        mountCharacterAccessory(object, creature.id, savedAppearance.accessory);
+      }
+    }
     return object;
   }
 
@@ -363,43 +393,20 @@ function App() {
 
   const lastHandTime = useRef(0);
 
+  const handStreamRef = useRef({
+    primary: { visible: false, x: 0.5, y: 0.5, gesture: "none" },
+    secondary: { visible: false, x: 0.5, y: 0.5, gesture: "none" },
+    gestureSeq: 0,
+  });
+
+  const swipeHistoryRef = useRef([]);
+
+  const lastGroupCheerRef = useRef(0);
+
   const mountRef = useRef(null);
 
   const videoRef = useRef(null);
 
-  const gameControllerRef = useRef(null);
-
-  const hoopDropControllerRef = useRef(null);
-
-  const worldAdapterRef = useRef(null);
-
-  const [gameStatus, setGameStatus] = useState("idle");
-
-  const [gameScore, setGameScore] = useState(0);
-
-  const [gameSnapshot, setGameSnapshot] = useState({
-    step: 0,
-    objectives: [
-      "Piku: bounce the brass gear into its socket",
-      "Tiku: hop to the raised bell-switch",
-      "Miku: scan the dormant conduit to reveal its mechanisms",
-    ],
-    scanned: false,
-    mirrorsAligned: [false, false],
-    message: "Start The Sleeping Grove to wake the grove.",
-  });
-
-  const [activeGameId, setActiveGameId] = useState("clockwork-grove");
-  const activeGameIdRef = useRef(activeGameId);
-  activeGameIdRef.current = activeGameId;
-  const [hoopDropStatus, setHoopDropStatus] = useState("idle");
-  const [hoopDropSnapshot, setHoopDropSnapshot] = useState({
-    score: 0,
-    remainingSeconds: HOOP_DROP_DURATION_SECONDS,
-    spotIndex: 0,
-    message: "Drag a plaything into the glowing hoop.",
-    bestScore: 0,
-  });
   const progressSnapshot = useSyncExternalStore(
     progressStore.subscribe,
     progressStore.getSnapshot,
@@ -425,6 +432,11 @@ function App() {
 
   const [handSeen, setHandSeen] = useState(false);
 
+  const [activeGesture, setActiveGesture] = useState({
+    gesture: "none",
+    hands: 0,
+  });
+
   const [studioColor, setStudioColor] = useState(
     loadedWorld.world.studioColor,
   );
@@ -432,6 +444,10 @@ function App() {
   const [studioScale, setStudioScale] = useState(loadedWorld.world.studioScale);
 
   const [environment, setEnvironment] = useState(loadedWorld.world.environment);
+
+  const [characterAppearances, setCharacterAppearances] = useState(
+    () => loadedWorld.world.characterAppearances ?? {},
+  );
 
   const [activeStudioCreationId, setActiveStudioCreationId] = useState(null);
 
@@ -451,6 +467,7 @@ function App() {
     selected,
     studioColor,
     studioScale,
+    characterAppearances,
   };
 
   const flushWorldSave = useCallback(() => {
@@ -536,20 +553,28 @@ function App() {
 
     const creature = CREATURES.find((item) => item.id === id) || CREATURES[0];
     const index = api.objects.length;
+    const savedAppearance =
+      worldPreferences.current.characterAppearances?.[creature.id];
     const worldObject = {
       id: createLivingWorldObjectId("resident"),
       kind: "creature",
       creatureId: creature.id,
       name: creature.name,
       modelType: creature.type,
-      color: worldPreferences.current.studioColor,
+      color:
+        savedAppearance?.color ||
+        `#${creature.color.toString(16).padStart(6, "0")}`,
       position: {
         x: ((index % 5) - 1) * 1.35,
         y: 0,
         z: Math.max(-3.5, -Math.floor(index / 5) * 1.1),
       },
     };
-    const group = createSceneObject(worldObject);
+    const group = createSceneObject(
+      worldObject,
+      false,
+      worldPreferences.current.characterAppearances,
+    );
 
     api.scene.add(group);
 
@@ -640,6 +665,7 @@ function App() {
     setSelected(defaults.selected);
     setStudioColor(defaults.studioColor);
     setStudioScale(defaults.studioScale);
+    setCharacterAppearances({});
     setObjectCount(api.objects.length);
     setMessage("The Living World has been reset to its defaults.");
     setPersistenceNotice(null);
@@ -662,49 +688,130 @@ function App() {
     return notice === null;
   }, [studioState.canSave, studioState.notice]);
 
-  const saveStudioCreation = () => {
+  const saveStudioCreation = (draft) => {
     if (studioState.creations.length >= MAX_STUDIO_CREATIONS) {
-      setMessage(`The Studio is full. Remove a saved creation before adding another.`);
-      return;
+      const msg =
+        "The Studio is full. Remove a saved creation before adding another.";
+      setMessage(msg);
+      return { saved: false, message: msg };
     }
 
     const creation = {
       id: createStudioCreationId(),
-      creatureId: selected,
-      color: studioColor,
-      scale: studioScale,
-      environment,
+      creatureId: draft?.creatureId ?? selected,
+      color: (draft?.color ?? studioColor).toLowerCase(),
+      scale: draft?.scale ?? studioScale,
+      environment: draft?.environment ?? environment,
+      finish: draft?.finish ?? "satin",
+      accessory: draft?.accessory ?? "none",
+      effect: draft?.effect ?? "halo",
+      idleStyle: draft?.idleStyle ?? "gentle",
+      characterScale: clampCharacterScale(draft?.characterScale ?? 1),
     };
-    const saved = persistStudioCreations(
-      [...studioState.creations, creation],
-    );
+    const saved = persistStudioCreations([
+      ...studioState.creations,
+      creation,
+    ]);
     setActiveStudioCreationId(creation.id);
-    setMessage(
-      saved
-        ? `${chosen.name}'s creation was saved.`
-        : "The creation is available this visit, but could not be saved.",
-    );
+    const name =
+      CREATURES.find((item) => item.id === creation.creatureId)?.name ??
+      chosen.name;
+    const msg = saved
+      ? `${name}'s creation was saved.`
+      : "The creation is available this visit, but could not be saved.";
+    setMessage(msg);
+    return { saved, message: msg };
   };
 
-  const updateStudioCreation = () => {
-    if (!activeStudioCreationId) return;
+  const updateStudioCreation = (draft) => {
+    if (!activeStudioCreationId) return { saved: false, message: "" };
 
     const creation = {
       id: activeStudioCreationId,
-      creatureId: selected,
-      color: studioColor,
-      scale: studioScale,
-      environment,
+      creatureId: draft?.creatureId ?? selected,
+      color: (draft?.color ?? studioColor).toLowerCase(),
+      scale: draft?.scale ?? studioScale,
+      environment: draft?.environment ?? environment,
+      finish: draft?.finish ?? "satin",
+      accessory: draft?.accessory ?? "none",
+      effect: draft?.effect ?? "halo",
+      idleStyle: draft?.idleStyle ?? "gentle",
+      characterScale: clampCharacterScale(draft?.characterScale ?? 1),
     };
     const saved = persistStudioCreations(
       upsertStudioCreation(studioState.creations, creation),
     );
-    setMessage(
-      saved
-        ? `${chosen.name}'s creation was updated.`
-        : "The changes are available this visit, but could not be saved.",
-    );
+    const name =
+      CREATURES.find((item) => item.id === creation.creatureId)?.name ??
+      chosen.name;
+    const msg = saved
+      ? `${name}'s creation was updated.`
+      : "The changes are available this visit, but could not be saved.";
+    setMessage(msg);
+    return { saved, message: msg };
   };
+
+  const applyStudioToWorld = useCallback(
+    (draft) => {
+      const targetCreatureId = draft?.creatureId ?? selected;
+      const targetEnv = ENVIRONMENTS[draft?.environment]
+        ? draft.environment
+        : environment;
+      const targetColor = (draft?.color ?? studioColor).toLowerCase();
+      const targetFinish = draft?.finish || "satin";
+      const targetAccessory = draft?.accessory || "none";
+      const targetIdle = draft?.idleStyle || "gentle";
+      const targetCharScale = clampCharacterScale(draft?.characterScale ?? 1);
+      const targetToyScale =
+        typeof draft?.scale === "number" ? draft.scale : studioScale;
+
+      const appearance = {
+        color: targetColor,
+        finish: targetFinish,
+        accessory: targetAccessory,
+        idleStyle: targetIdle,
+        characterScale: targetCharScale,
+      };
+
+      setEnvironment(targetEnv);
+      setSelected(targetCreatureId);
+      setStudioColor(targetColor);
+      setStudioScale(targetToyScale);
+      setCharacterAppearances((prev) => ({
+        ...prev,
+        [targetCreatureId]: appearance,
+      }));
+
+      const api = sceneApi.current;
+      if (api) {
+        api.objects.forEach((object) => {
+          if (
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === targetCreatureId
+          ) {
+            applyCharacterAppearanceToMesh(object, {
+              color: targetColor,
+              finish: targetFinish,
+              characterScale: targetCharScale,
+            });
+            mountCharacterAccessory(object, targetCreatureId, targetAccessory);
+            object.userData.baseScale = targetCharScale;
+            object.userData.idleStyle = targetIdle;
+          }
+        });
+      }
+
+      const name =
+        CREATURES.find((item) => item.id === targetCreatureId)?.name ??
+        CREATURES[0].name;
+      const envName = ENVIRONMENTS[targetEnv]?.name ?? "Meadow";
+      const msg = `${name} and ${envName} applied to Living World.`;
+      setMessage(msg);
+      queueWorldSave();
+      return { saved: true, message: msg };
+    },
+    [environment, queueWorldSave, selected, studioColor, studioScale],
+  );
 
   const openStudioCreation = (creationId) => {
     const creation = restoreStudioCreation(
@@ -716,15 +823,18 @@ function App() {
       return;
     }
 
-    setSelected(creation.creatureId);
-    setStudioColor(creation.color);
-    setStudioScale(creation.scale);
-    setEnvironment(creation.environment);
+    // Keep Studio isolated: do NOT mutate Living World selected/color/scale/environment.
     setActiveStudioCreationId(creation.id);
     const creature = CREATURES.find(
       (item) => item.id === creation.creatureId,
     );
-    setMessage(`${creature.name}'s creation is open for editing.`);
+    if (creature) {
+      setMessage(`${creature.name}'s creation is open for editing.`);
+    }
+  };
+
+  const clearActiveStudioCreation = () => {
+    setActiveStudioCreationId(null);
   };
 
   const deleteStudioCreation = (creationId) => {
@@ -752,10 +862,7 @@ function App() {
       ENVIRONMENTS[loadedWorld.world.environment] || ENVIRONMENTS.meadow;
     const scene = new THREE.Scene();
 
-    scene.background =
-      mode === "world"
-        ? new THREE.Color(initialPreset.background)
-        : null;
+    scene.background = new THREE.Color(initialPreset.background);
 
     const camera = new THREE.PerspectiveCamera(
       40,
@@ -792,10 +899,18 @@ function App() {
 
     renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    renderer.setClearColor(
-      initialPreset.background,
-      mode === "world" ? 1 : 0,
-    );
+    renderer.setClearColor(initialPreset.background, 1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.34;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
     renderer.domElement.setAttribute(
       "aria-label",
@@ -900,12 +1015,17 @@ function App() {
       cursorRing,
       selectionHalo,
       pulseRing,
+      handWorldPosition: null,
       interactionTime: 0,
       lightPulse: null,
     };
 
     loadedWorld.world.objects.forEach((worldObject) => {
-      const object = createSceneObject(worldObject);
+      const object = createSceneObject(
+        worldObject,
+        false,
+        loadedWorld.world.characterAppearances,
+      );
       scene.add(object);
       objects.push(object);
     });
@@ -915,66 +1035,6 @@ function App() {
     sceneReadyRef.current = true;
     setSceneReady(true);
     setObjectCount(objects.length);
-
-    worldAdapterRef.current = new LivingWorldAdapter(api);
-
-    gameControllerRef.current = createGameController("clockwork-grove", {
-      worldInterface: worldAdapterRef.current,
-    });
-
-    const unsubscribe = gameControllerRef.current.subscribe((event) => {
-      if (event.type === "game.score" && event.data) {
-        setGameScore(event.data.score ?? 0);
-        setGameSnapshot(gameControllerRef.current.getSnapshot());
-        if (event.data.message) setMessage(event.data.message);
-      }
-      if (event.type === "game.start") {
-        setGameStatus("playing");
-        setGameSnapshot(gameControllerRef.current.getSnapshot());
-      }
-      if (event.type === "game.pause") {
-        setGameStatus("paused");
-      }
-      if (event.type === "game.resume") {
-        setGameStatus("playing");
-      }
-      if (event.type === "game.reset" || event.type === "game.replay") {
-        setGameStatus("idle");
-        setGameScore(0);
-        setGameSnapshot(gameControllerRef.current.getSnapshot());
-      }
-      if (event.type === "game.finish") {
-        setGameStatus("finished");
-      }
-    });
-
-    hoopDropControllerRef.current = createGameController("hoop-drop", {
-      worldInterface: new LivingWorldAdapter(api),
-    });
-    const hoopDrop = hoopDropControllerRef.current;
-    hoopDrop.onTimerChange = setHoopDropSnapshot;
-    const unsubscribeHoopDrop = hoopDrop.subscribe((event) => {
-      if (event.type === "game.score" && event.data) {
-        setHoopDropSnapshot(hoopDrop.getSnapshot());
-        if (event.data.message) setMessage(event.data.message);
-      }
-      if (event.type === "game.start" || event.type === "game.resume") {
-        setHoopDropStatus("playing");
-        setHoopDropSnapshot(hoopDrop.getSnapshot());
-      }
-      if (event.type === "game.pause") {
-        setHoopDropStatus("paused");
-        setHoopDropSnapshot(hoopDrop.getSnapshot());
-      }
-      if (event.type === "game.reset" || event.type === "game.replay") {
-        setHoopDropStatus("idle");
-        setHoopDropSnapshot(hoopDrop.getSnapshot());
-      }
-      if (event.type === "game.finish") {
-        setHoopDropStatus("finished");
-        setHoopDropSnapshot(hoopDrop.getSnapshot());
-      }
-    });
 
     const raycaster = new THREE.Raycaster();
 
@@ -1011,12 +1071,45 @@ function App() {
       if (experienceRef.current !== "world") return;
 
       updatePointerRay(event);
-      if (gameControllerRef.current?.handlePointer(raycaster)) {
-        event.preventDefault();
-        const snapshot = gameControllerRef.current.getSnapshot();
-        setGameSnapshot(snapshot);
-        setMessage(snapshot.message);
-        return;
+
+      if (field.discoveryOrbs?.length) {
+        const orbHits = raycaster.intersectObjects(
+          field.discoveryOrbs.map((o) => o.crystal),
+          false,
+        );
+        if (orbHits.length) {
+          const hitId = orbHits[0].object.userData?.discoveryOrbId;
+          const orb = field.discoveryOrbs.find((o) => o.id === hitId);
+          if (orb) {
+            event.preventDefault();
+            orb.pulse = 1;
+            playChime(523.25 + field.discoveryOrbs.indexOf(orb) * 65);
+            const focus = findCreature(api, api.selectedCreatureId);
+            if (focus) {
+              focus.userData.reactionUntil = performance.now() + 900;
+              focus.userData.jumpVelocity = Math.max(focus.userData.jumpVelocity || 0, 3.6);
+            }
+            setMessage("Discovery crystal chimed!");
+            return;
+          }
+        }
+      }
+
+      if (field.chimePad) {
+        const padHits = raycaster.intersectObject(field.chimePad.base, false);
+        if (padHits.length) {
+          event.preventDefault();
+          field.chimePad.pulse = 1;
+          playCelebration();
+          objects.forEach((obj) => {
+            if (obj.userData.kind === "creature") {
+              obj.userData.reactionUntil = performance.now() + 950;
+              obj.userData.jumpVelocity = Math.max(obj.userData.jumpVelocity || 0, 3.9);
+            }
+          });
+          setMessage("The meadow chime pad sang — everyone cheered!");
+          return;
+        }
       }
 
       const target = hitObject(event);
@@ -1063,8 +1156,10 @@ function App() {
         setSelected(target.userData.creatureId);
         target.userData.jumpVelocity =
           target.userData.creatureId === "bunny" ? 4.8 : 3.7;
+        playBounce();
       } else {
         target.userData.vy = Math.max(target.userData.vy || 0, 2.8);
+        playBounce();
       }
 
       setMessage(
@@ -1153,16 +1248,6 @@ function App() {
       setMessage("Perfect. Keep creating!");
       if (event.type === "pointerup" && experienceRef.current === "world") {
         if (
-          target.userData.kind === "toy" &&
-          moved &&
-          activeGameIdRef.current === "hoop-drop" &&
-          hoopDropControllerRef.current?.handleToyDrop(target)
-        ) {
-          setMessage(
-            "Plaything dropped. Let it settle inside the hoop to score.",
-          );
-        }
-        if (
           target.userData.kind === "creature" &&
           target.userData.creatureId === "bot" &&
           !moved &&
@@ -1172,7 +1257,6 @@ function App() {
         } else if (
           target.userData.kind === "toy" &&
           moved &&
-          activeGameIdRef.current !== "hoop-drop" &&
           startTikuHop(api, reducedMotion.matches)
         ) {
           setMessage("Tiku hops over to nudge the nearest plaything.");
@@ -1221,6 +1305,10 @@ function App() {
       "(prefers-reduced-motion: reduce)",
     );
     api.reducedMotion = reducedMotion;
+
+    const currentLookTarget = new THREE.Vector3(0, 0.82, 0);
+    const desiredCamPos = new THREE.Vector3(0, 4.8, 8.4);
+    const desiredLookAt = new THREE.Vector3(0, 0.82, 0);
 
     const animate = (timestamp) => {
       animationId = requestAnimationFrame(animate);
@@ -1286,6 +1374,43 @@ function App() {
             Math.sin(elapsed * 0.68 + phases[index]) * 0.18;
         }
         positions.needsUpdate = true;
+
+        if (field.fireflies) {
+          const ffPos = field.fireflies.geometry.getAttribute("position");
+          const ffBase = field.fireflies.userData.basePositions;
+          const ffPhases = field.fireflies.userData.phases;
+          for (let i = 0; i < ffPhases.length; i += 1) {
+            const off = i * 3;
+            ffPos.array[off] = ffBase[off] + Math.sin(elapsed * 0.42 + ffPhases[i]) * 0.32;
+            ffPos.array[off + 1] = ffBase[off + 1] + Math.cos(elapsed * 0.72 + ffPhases[i]) * 0.24;
+            ffPos.array[off + 2] = ffBase[off + 2] + Math.sin(elapsed * 0.36 + ffPhases[i] * 1.3) * 0.28;
+          }
+          ffPos.needsUpdate = true;
+        }
+      }
+
+      if (field.discoveryOrbs) {
+        field.discoveryOrbs.forEach((orb) => {
+          orb.pulse = Math.max(0, orb.pulse - delta * 1.6);
+          orb.cooldown = Math.max(0, orb.cooldown - delta);
+          if (!reducedMotion.matches) {
+            orb.group.position.y = orb.baseY + Math.sin(elapsed * 1.5 + orb.phase) * 0.14;
+            orb.crystal.rotation.y += delta * (0.9 + orb.pulse * 4.2);
+            orb.halo.rotation.z -= delta * (0.5 + orb.pulse * 2.4);
+          }
+          const scale = 1 + orb.pulse * 0.42;
+          orb.group.scale.setScalar(
+            THREE.MathUtils.damp(orb.group.scale.x, scale, 8, delta),
+          );
+          orb.halo.material.opacity = 0.28 + orb.pulse * 0.55;
+        });
+      }
+
+      if (field.chimePad) {
+        field.chimePad.pulse = Math.max(0, field.chimePad.pulse - delta * 1.4);
+        field.chimePad.innerRing.material.opacity = 0.36 + field.chimePad.pulse * 0.62;
+        const padScale = 1 + field.chimePad.pulse * 0.28;
+        field.chimePad.innerRing.scale.setScalar(padScale);
       }
 
       objects.forEach((object) => {
@@ -1447,9 +1572,26 @@ function App() {
             object.rotation.z =
               Math.sin(elapsed * 0.42 + phase) * 0.035 * motionScale;
 
+            const baseScale = data.baseScale || 1;
+            const styleBob =
+              data.idleStyle === "bouncy"
+                ? Math.abs(Math.sin(elapsed * 3.4 + phase)) * 0.055
+                : data.idleStyle === "calm"
+                  ? Math.sin(elapsed * 1.4 + phase) * 0.02
+                  : Math.sin(elapsed * 2.4 + phase) * 0.035;
             object.scale.y = reducedMotion.matches
-              ? 1
-              : 1 + Math.sin(elapsed * 2.4 + phase) * 0.035;
+              ? baseScale
+              : baseScale * (1 + styleBob);
+          }
+
+          if (data.accessoryGroup?.userData.floatingHalo) {
+            const baseY = data.accessoryGroup.userData.baseY ?? 1.66;
+            data.accessoryGroup.position.y = reducedMotion.matches
+              ? baseY
+              : baseY + Math.sin(elapsed * 1.8 + phase) * 0.05;
+            if (!reducedMotion.matches) {
+              data.accessoryGroup.rotation.y += delta * 0.55;
+            }
           }
 
           if (data.body) {
@@ -1487,20 +1629,22 @@ function App() {
 
           // Temporary excitement reaction
 
+          const baseScaleXZ = data.baseScale || 1;
           if (!reducedMotion.matches && data.reactionUntil > now) {
             const pulse =
-              1 +
-              Math.sin(elapsed * 18) *
-                0.07 *
-                (personality.reaction || 1);
+              baseScaleXZ *
+              (1 +
+                Math.sin(elapsed * 18) *
+                  0.07 *
+                  (personality.reaction || 1));
 
             object.scale.x = pulse;
 
             object.scale.z = pulse;
           } else {
-            object.scale.x += (1 - object.scale.x) * delta * 5;
+            object.scale.x += (baseScaleXZ - object.scale.x) * delta * 5;
 
-            object.scale.z += (1 - object.scale.z) * delta * 5;
+            object.scale.z += (baseScaleXZ - object.scale.z) * delta * 5;
           }
           if (data.ears) {
             const twitchCycle = (elapsed + phase) % 4.8;
@@ -1660,8 +1804,104 @@ function App() {
         }
       }
 
-      gameControllerRef.current?.update(delta, elapsed);
-      hoopDropControllerRef.current?.update(delta, elapsed);
+      // Frame-rate-independent damped camera staging per destination
+      const activeExp = experienceRef.current;
+      const swayX = reducedMotion.matches ? 0 : Math.sin(elapsed * 0.24) * 0.22;
+      const swayY = reducedMotion.matches ? 0 : Math.cos(elapsed * 0.18) * 0.08;
+      if (activeExp === "home") {
+        desiredCamPos.set(0.35 + swayX, 3.85 + swayY, 7.6);
+        desiredLookAt.set(-0.25, 0.72, -0.15);
+      } else if (activeExp === "games") {
+        desiredCamPos.set(-1.35 + swayX * 0.6, 5.15, 9.0);
+        desiredLookAt.set(0.1, 0.78, -0.35);
+      } else if (activeExp === "gestures") {
+        desiredCamPos.set(0.9 + swayX * 0.6, 3.45 + swayY, 7.9);
+        desiredLookAt.set(-0.2, 1.25, -0.1);
+      } else if (activeExp === "companion") {
+        const spot = objects.find(
+          (object) =>
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === api.selectedCreatureId,
+        );
+        if (spot) {
+          const isNarrow = host.clientWidth <= 760;
+          desiredCamPos.set(
+            spot.position.x + swayX * 0.32,
+            1.78 + swayY * 0.35,
+            spot.position.z + (isNarrow ? 4.4 : 3.9),
+          );
+          desiredLookAt.set(spot.position.x, 0.55, spot.position.z);
+        } else {
+          desiredCamPos.set(0, 2.5, 5.2);
+          desiredLookAt.set(0, 0.65, 0);
+        }
+      } else if (activeExp === "studio") {
+        const spot = objects.find(
+          (object) =>
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === api.selectedCreatureId,
+        );
+        if (spot) {
+          const isNarrow = host.clientWidth <= 760;
+          const xOffset = isNarrow ? 0 : -1.15;
+          desiredCamPos.set(
+            spot.position.x + xOffset * 0.55 + swayX * 0.35,
+            2.35 + swayY * 0.4,
+            spot.position.z + (isNarrow ? 4.9 : 4.35),
+          );
+          desiredLookAt.set(spot.position.x + xOffset, 0.72, spot.position.z);
+        } else {
+          desiredCamPos.set(0, 3.5, 6.8);
+          desiredLookAt.set(-0.85, 0.75, 0);
+        }
+      } else {
+        desiredCamPos.set(0, 4.8, 8.4);
+        desiredLookAt.set(0, 0.82, 0);
+      }
+
+      if (reducedMotion.matches) {
+        camera.position.copy(desiredCamPos);
+        currentLookTarget.copy(desiredLookAt);
+      } else {
+        const dampLambda = activeExp === "world" ? 5.2 : 3.4;
+        camera.position.x = THREE.MathUtils.damp(
+          camera.position.x,
+          desiredCamPos.x,
+          dampLambda,
+          delta,
+        );
+        camera.position.y = THREE.MathUtils.damp(
+          camera.position.y,
+          desiredCamPos.y,
+          dampLambda,
+          delta,
+        );
+        camera.position.z = THREE.MathUtils.damp(
+          camera.position.z,
+          desiredCamPos.z,
+          dampLambda,
+          delta,
+        );
+        currentLookTarget.x = THREE.MathUtils.damp(
+          currentLookTarget.x,
+          desiredLookAt.x,
+          dampLambda,
+          delta,
+        );
+        currentLookTarget.y = THREE.MathUtils.damp(
+          currentLookTarget.y,
+          desiredLookAt.y,
+          dampLambda,
+          delta,
+        );
+        currentLookTarget.z = THREE.MathUtils.damp(
+          currentLookTarget.z,
+          desiredLookAt.z,
+          dampLambda,
+          delta,
+        );
+      }
+      camera.lookAt(currentLookTarget);
 
       renderer.render(scene, camera);
     };
@@ -1706,27 +1946,13 @@ function App() {
 
       pointerDrag.current = null;
 
-      gameControllerRef.current?.dispose();
-
-      gameControllerRef.current = null;
-
-      hoopDropControllerRef.current?.dispose();
-
-      hoopDropControllerRef.current = null;
-
-      worldAdapterRef.current?.dispose();
-
-      worldAdapterRef.current = null;
-
       disposeObjectResources(scene);
 
+      envTarget.dispose();
       renderer.dispose();
 
       if (renderer.domElement.parentNode === host)
         host.removeChild(renderer.domElement);
-
-      unsubscribe();
-      unsubscribeHoopDrop();
     };
   }, [loadedWorld, queueWorldSave, updateStatus]);
 
@@ -1735,28 +1961,21 @@ function App() {
 
     if (!api) return;
 
-    const cameraMode = mode === "camera";
-
     const preset = ENVIRONMENTS[environment] || ENVIRONMENTS.meadow;
 
-    api.scene.background = cameraMode ? null : new THREE.Color(preset.background);
-
-    api.renderer.setClearColor(preset.background, cameraMode ? 0 : 1);
-
+    api.scene.background = new THREE.Color(preset.background);
+    api.renderer.setClearColor(preset.background, 1);
     applyFieldEnvironment(api.field, preset);
-
-    api.floor.material.transparent = cameraMode;
-
-    api.floor.material.opacity = cameraMode ? 0.14 : 1;
-
+    api.floor.material.transparent = false;
+    api.floor.material.opacity = 1;
     api.floor.material.needsUpdate = true;
-
   }, [mode, environment]);
 
   useEffect(() => {
     if (!sceneReady) return;
     queueWorldSave();
   }, [
+    characterAppearances,
     environment,
     queueWorldSave,
     sceneReady,
@@ -1770,30 +1989,7 @@ function App() {
 
     if (!api) return;
 
-    const tintObject = (object) => {
-      object.traverse((child) => {
-        if (!child.isMesh) return;
-
-        const materials = Array.isArray(child.material)
-          ? child.material
-          : [child.material];
-
-        materials.forEach((material) => {
-          if (material?.userData?.studioTint) {
-            material.color.set(studioColor);
-          }
-        });
-      });
-    };
-
-    api.objects.forEach((object) => {
-      if (
-        object.userData.kind === "creature" &&
-        object.userData.creatureId === selected
-      ) {
-        tintObject(object);
-      }
-    });
+    // Update focus halo without clobbering individual Studio-customized colors.
     api.selectedCreatureId = selected;
     const focusedCreature = api.objects.find(
       (object) =>
@@ -1808,18 +2004,9 @@ function App() {
       api.selectionHalo.scale.set(radius, 1, radius);
     }
 
-    const latestToy = [...api.objects]
-
-      .reverse()
-
-      .find((object) => object.userData.kind === "toy");
-
-    if (latestToy) {
-      tintObject(latestToy);
-
-      latestToy.scale.setScalar(studioScale);
-    }
-  }, [studioColor, studioScale, selected, objectCount]);
+    // Do NOT retroactively mutate previously placed Living World toys or other
+    // characters when changing focus.
+  }, [characterAppearances, selected, objectCount]);
 
   const stopCamera = useCallback(() => {
     cameraRequestId.current += 1;
@@ -1856,6 +2043,10 @@ function App() {
       sceneApi.current.handCursor.visible = false;
     }
 
+    if (sceneApi.current) {
+      sceneApi.current.handWorldPosition = null;
+    }
+
     if (sceneApi.current?.selectionHalo) {
       sceneApi.current.selectionHalo.visible = false;
     }
@@ -1865,6 +2056,11 @@ function App() {
     setTrackingOn(false);
 
     setHandSeen(false);
+
+    setActiveGesture({ gesture: "none", hands: 0 });
+    handStreamRef.current.primary.visible = false;
+    handStreamRef.current.secondary.visible = false;
+    swipeHistoryRef.current = [];
 
     setTrackingLoading(false);
 
@@ -2006,7 +2202,7 @@ function App() {
 
         runningMode: "VIDEO",
 
-        numHands: 1,
+        numHands: 2,
       });
 
       if (requestId !== trackingRequestId.current) {
@@ -2018,7 +2214,15 @@ function App() {
 
       setTrackingOn(true);
 
-      updateStatus("Show one hand to the camera");
+      updateStatus("Show one or two hands to the camera");
+
+      const reportGesture = (gesture, hands) => {
+        setActiveGesture((prev) =>
+          prev.gesture === gesture && prev.hands === hands
+            ? prev
+            : { gesture, hands },
+        );
+      };
 
       const detect = () => {
         if (requestId !== trackingRequestId.current) {
@@ -2034,17 +2238,21 @@ function App() {
 
         const now = performance.now();
 
-        if (now - lastHandTime.current < 70) return;
+        if (now - lastHandTime.current < 50) return;
 
         lastHandTime.current = now;
 
         try {
           const result = handTask.current.detectForVideo(video, now);
-
-          const landmarks = result.landmarks?.[0];
+          const allHands = result.landmarks || [];
+          const landmarks = allHands[0];
 
           if (!landmarks) {
             setHandSeen(false);
+            reportGesture("none", 0);
+            handStreamRef.current.primary.visible = false;
+            handStreamRef.current.secondary.visible = false;
+            swipeHistoryRef.current = [];
 
             const releasedObject = handDrag.current?.target;
             if (releasedObject?.userData.kind === "creature") {
@@ -2055,253 +2263,227 @@ function App() {
             handDrag.current = null;
 
             const lostApi = sceneApi.current;
-
+            if (lostApi) lostApi.handWorldPosition = null;
             if (lostApi?.handCursor) lostApi.handCursor.visible = false;
-
             if (lostApi?.selectionHalo) lostApi.selectionHalo.visible = false;
 
-            updateStatus("Show one hand to the camera");
-
+            updateStatus("Show one or two hands to the camera");
             return;
           }
 
           setHandSeen(true);
 
-          const thumb = landmarks[4];
-
-          const index = landmarks[8];
-
-          const pinchDistance = Math.hypot(
-            thumb.x - index.x,
-
-            thumb.y - index.y,
-          );
-
           const api = sceneApi.current;
-
           if (!api) return;
 
-          // Convert MediaPipe coordinates into the visible webcam viewport.
+          const toScreenPoint = (normPt) => ({
+            x: THREE.MathUtils.clamp(1 - normPt.x, 0, 1),
+            y: THREE.MathUtils.clamp(normPt.y, 0, 1),
+          });
 
-          // The webcam uses object-fit: cover and is mirrored with scaleX(-1).
+          const primaryPose = classifyHandPose(landmarks, Boolean(handDrag.current));
+          const primaryScreen = toScreenPoint(primaryPose.palmCenter);
 
-          const videoWidth = video.videoWidth || 640;
+          // Update swipe history for primary palm (unmirrored webcam x)
+          const history = swipeHistoryRef.current;
+          history.push({ x: primaryPose.palmCenter.x, y: primaryPose.palmCenter.y, t: now });
+          while (history.length > 10) history.shift();
+          const swipe = !handDrag.current
+            ? detectHorizontalSwipe(history, now, 900, lastGroupCheerRef.current)
+            : null;
 
-          const videoHeight = video.videoHeight || 480;
+          let currentGesture = swipe || primaryPose.pose;
+          if (allHands.length >= 2) {
+            currentGesture = "two-hand";
+            const secondPose = classifyHandPose(allHands[1], false);
+            const secondScreen = toScreenPoint(secondPose.palmCenter);
+            handStreamRef.current.secondary = {
+              visible: true,
+              x: secondScreen.x,
+              y: secondScreen.y,
+              gesture: secondPose.pose,
+            };
+          } else {
+            handStreamRef.current.secondary.visible = false;
+          }
 
-          const stageWidth = api.host.clientWidth;
+          // Smooth primary hand stream for Gesture Play overlays
+          const prevPrimary = handStreamRef.current.primary;
+          const smoothX = prevPrimary.visible
+            ? prevPrimary.x + (primaryScreen.x - prevPrimary.x) * 0.42
+            : primaryScreen.x;
+          const smoothY = prevPrimary.visible
+            ? prevPrimary.y + (primaryScreen.y - prevPrimary.y) * 0.42
+            : primaryScreen.y;
+          if (currentGesture !== prevPrimary.gesture && currentGesture !== "none") {
+            handStreamRef.current.gestureSeq += 1;
+          }
+          handStreamRef.current.primary = {
+            visible: true,
+            x: smoothX,
+            y: smoothY,
+            gesture: currentGesture,
+          };
+          reportGesture(currentGesture, allHands.length);
 
-          const stageHeight = api.host.clientHeight;
+          // Trigger playful character reactions to expressive gestures
+          if (currentGesture === "two-hand" && now - lastGroupCheerRef.current > 2400) {
+            lastGroupCheerRef.current = now;
+            playCelebration();
+            api.objects.forEach((obj) => {
+              if (obj.userData.kind === "creature") {
+                obj.userData.reactionUntil = now + 950;
+                obj.userData.jumpVelocity = Math.max(obj.userData.jumpVelocity || 0, 4.1);
+              }
+            });
+            setMessage("Two hands! Everyone jumps together!");
+          } else if (
+            (currentGesture === "swipe-left" || currentGesture === "swipe-right") &&
+            now - lastGroupCheerRef.current > 900
+          ) {
+            lastGroupCheerRef.current = now;
+            playChime(currentGesture === "swipe-right" ? 587.33 : 440);
+            const focus = findCreature(api, api.selectedCreatureId);
+            if (focus) {
+              focus.userData.reactionUntil = now + 800;
+              focus.userData.jumpVelocity = Math.max(focus.userData.jumpVelocity || 0, 3.8);
+            }
+          } else if (
+            currentGesture === "open-palm" &&
+            !handDrag.current &&
+            now - lastGroupCheerRef.current > 2200
+          ) {
+            lastGroupCheerRef.current = now;
+            const focus = findCreature(api, api.selectedCreatureId);
+            if (focus) {
+              focus.userData.reactionUntil = now + 700;
+              focus.userData.jumpVelocity = Math.max(focus.userData.jumpVelocity || 0, 2.9);
+            }
+          }
 
-          if (!stageWidth || !stageHeight) return;
-
-          const scale = Math.max(
-            stageWidth / videoWidth,
-
-            stageHeight / videoHeight,
-          );
-
-          const renderedWidth = videoWidth * scale;
-
-          const renderedHeight = videoHeight * scale;
-
-          const cropX = (renderedWidth - stageWidth) / 2;
-
-          const cropY = (renderedHeight - stageHeight) / 2;
-
-          const midpointX = (thumb.x + index.x) / 2;
-
-          const midpointY = (thumb.y + index.y) / 2;
-
-          const visibleX = (midpointX * renderedWidth - cropX) / stageWidth;
-
-          const visibleY = (midpointY * renderedHeight - cropY) / stageHeight;
-
-          // Match the mirrored front-camera display.
-
-          const screenX = 1 - visibleX;
-
-          const screenY = visibleY;
-
-          const pointer = new THREE.Vector2(
-            screenX * 2 - 1,
-
-            1 - screenY * 2,
-          );
-
+          // Project pinch/palm midpoint onto the 3D floor plane
+          const pointer = new THREE.Vector2(smoothX * 2 - 1, 1 - smoothY * 2);
           const raycaster = new THREE.Raycaster();
-
           raycaster.setFromCamera(pointer, api.camera);
 
-          // Intersect the actual 3D floor instead of using fixed multipliers.
-
-          const floor = new THREE.Plane(
-            new THREE.Vector3(0, 1, 0),
-
-            0,
-          );
-
+          const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
           const floorPoint = new THREE.Vector3();
+          const hasFloorPoint = raycaster.ray.intersectPlane(floorPlane, floorPoint);
 
-          const hasFloorPoint = raycaster.ray.intersectPlane(
-            floor,
-
-            floorPoint,
-          );
-
-          // Hysteresis: easier to maintain a pinch than to accidentally start one.
-
-          const pinch = handDrag.current
-            ? pinchDistance < 0.085
-            : pinchDistance < 0.055;
+          const pinch = primaryPose.pinch;
 
           if (hasFloorPoint) {
-            api.handCursor.visible = true;
-
+            api.handWorldPosition = {
+              x: floorPoint.x,
+              y: 0,
+              z: floorPoint.z,
+            };
+            api.handCursor.visible = experienceRef.current === "world";
             api.handCursor.position.set(floorPoint.x, 0, floorPoint.z);
-
-            api.cursorRing.material.color.setHex(pinch ? 0xd9f27a : 0xe77c61);
-
-            api.cursorRing.scale.setScalar(pinch ? 1.22 : 1);
+            api.cursorRing.material.color.setHex(
+              pinch ? 0xd9f27a : allHands.length >= 2 ? 0x8ec5ff : 0xe77c61,
+            );
+            api.cursorRing.scale.setScalar(pinch ? 1.24 : 1);
           } else {
+            api.handWorldPosition = null;
             api.handCursor.visible = false;
           }
 
-          if (pinch && !handDrag.current && hasFloorPoint) {
-            // Select the actual object underneath the pinch position.
-
+          // Only run grab/drag/throw inside the Living World view
+          if (experienceRef.current === "world" && pinch && !handDrag.current && hasFloorPoint) {
             const hits = raycaster.intersectObjects(api.objects, true);
-
             let nearest = null;
-
             if (hits.length) {
               let candidate = hits[0].object;
-
               while (candidate.parent && !api.objects.includes(candidate)) {
                 candidate = candidate.parent;
               }
-
-              if (api.objects.includes(candidate)) {
-                nearest = candidate;
-              }
+              if (api.objects.includes(candidate)) nearest = candidate;
             }
 
             if (nearest) {
               handDrag.current = {
                 target: nearest,
-
                 offsetX: nearest.position.x - floorPoint.x,
-
                 offsetZ: nearest.position.z - floorPoint.z,
-
+                lastX: nearest.position.x,
+                lastZ: nearest.position.z,
+                lastT: now,
+                vx: 0,
+                vz: 0,
                 moved: false,
               };
 
               const bounds = new THREE.Box3().setFromObject(nearest);
-
               const objectSize = new THREE.Vector3();
-
               bounds.getSize(objectSize);
-
-              const haloRadius =
-                Math.max(objectSize.x, objectSize.z) * 0.58 + 0.18;
-
+              const haloRadius = Math.max(objectSize.x, objectSize.z) * 0.58 + 0.18;
               api.selectionHalo.scale.set(haloRadius, 1, haloRadius);
-
               api.selectionHalo.visible = true;
 
-              nearest.userData.reactionUntil = performance.now() + 900;
-
+              nearest.userData.reactionUntil = now + 900;
               if (nearest.userData.kind === "creature") {
                 cancelCharacterInteraction(api, nearest);
                 nearest.userData.jumpVelocity =
                   nearest.userData.creatureId === "bunny" ? 4.8 : 3.7;
               } else {
-                nearest.userData.vy = Math.max(
-                  nearest.userData.vy || 0,
-
-                  2.8,
-                );
+                nearest.userData.vy = Math.max(nearest.userData.vy || 0, 2.8);
               }
-
-              updateStatus("Object grabbed · move your pinched fingers");
+              updateStatus("Pinch · Moving object");
             }
           }
 
-          if (pinch && handDrag.current && hasFloorPoint) {
+          if (experienceRef.current === "world" && pinch && handDrag.current && hasFloorPoint) {
             const drag = handDrag.current;
-
             const target = drag.target;
+            const desiredX = THREE.MathUtils.clamp(floorPoint.x + drag.offsetX, -5, 5);
+            const desiredZ = THREE.MathUtils.clamp(floorPoint.z + drag.offsetZ, -3.5, 3.5);
 
-            // Preserve the initial grab offset to prevent snapping.
-
-            const desiredX = THREE.MathUtils.clamp(
-              floorPoint.x + drag.offsetX,
-
-              -5,
-
-              5,
-            );
-
-            const desiredZ = THREE.MathUtils.clamp(
-              floorPoint.z + drag.offsetZ,
-
-              -3.5,
-
-              3.5,
-            );
-
-            if (
-              Math.hypot(
-                desiredX - target.position.x,
-                desiredZ - target.position.z,
-              ) > 0.02
-            ) {
+            if (Math.hypot(desiredX - target.position.x, desiredZ - target.position.z) > 0.02) {
               drag.moved = true;
             }
 
-            // Smooth tracking without excessive lag.
-
+            const prevX = target.position.x;
+            const prevZ = target.position.z;
             target.position.x += (desiredX - target.position.x) * 0.42;
-
             target.position.z += (desiredZ - target.position.z) * 0.42;
 
-            updateStatus("Pinch detected · moving object");
+            const dtSec = Math.max(0.016, (now - drag.lastT) / 1000);
+            drag.vx = THREE.MathUtils.clamp((target.position.x - prevX) / dtSec, -8, 8);
+            drag.vz = THREE.MathUtils.clamp((target.position.z - prevZ) / dtSec, -8, 8);
+            drag.lastX = target.position.x;
+            drag.lastZ = target.position.z;
+            drag.lastT = now;
+
+            updateStatus(GESTURE_LABELS.pinch);
           } else if (!pinch && handDrag.current) {
             const drag = handDrag.current;
             const releasedObject = drag.target;
             if (releasedObject.userData.kind === "creature") {
               releasedObject.userData.homeX = releasedObject.position.x;
               releasedObject.userData.homeZ = releasedObject.position.z;
+            } else {
+              // Apply throw momentum on release
+              releasedObject.userData.vx = (drag.vx || 0) * 0.55;
+              releasedObject.userData.vz = (drag.vz || 0) * 0.55;
+              if (Math.hypot(drag.vx || 0, drag.vz || 0) > 1.2) {
+                releasedObject.userData.vy = Math.max(releasedObject.userData.vy || 0, 2.4);
+              }
             }
             handDrag.current = null;
             queueWorldSave();
-
             api.selectionHalo.visible = false;
-
             updateStatus("Object released");
             if (
               releasedObject.userData.kind === "toy" &&
               drag.moved &&
               experienceRef.current === "world" &&
-              activeGameIdRef.current === "hoop-drop" &&
-              hoopDropControllerRef.current?.handleToyDrop(releasedObject)
-            ) {
-              setMessage(
-                "Plaything dropped. Let it settle inside the hoop to score.",
-              );
-            }
-            if (
-              releasedObject.userData.kind === "toy" &&
-              drag.moved &&
-              experienceRef.current === "world" &&
-              activeGameIdRef.current !== "hoop-drop" &&
               startTikuHop(api, api.reducedMotion.matches)
             ) {
               setMessage("Tiku hops over to nudge the nearest plaything.");
             }
           } else if (!handDrag.current) {
-            updateStatus("Hand detected · pinch an object to grab");
+            updateStatus(GESTURE_LABELS[currentGesture] || "Hand detected");
           }
         } catch {
           updateStatus("Hand tracking paused");
@@ -2355,148 +2537,32 @@ function App() {
 
   const chosen = CREATURES.find((item) => item.id === selected) || CREATURES[0];
 
-  const cancelTikuToyHop = () => {
+  const triggerCreatureReaction = useCallback((creatureId) => {
     const api = sceneApi.current;
-    const tiku = api && findCreature(api, "bunny");
-    if (tiku?.userData.characterInteraction?.type === "hop-to-toy") {
-      cancelCharacterInteraction(api, tiku);
-    }
-  };
-
-  const pauseOtherGame = (keepGameId) => {
-    const grove = gameControllerRef.current;
-    if (keepGameId !== "clockwork-grove" && grove?.status === "playing") {
-      grove.pause();
-    }
-
-    const hoopDrop = hoopDropControllerRef.current;
-    if (keepGameId !== "hoop-drop" && hoopDrop) {
-      if (hoopDrop.status === "playing") hoopDrop.pause();
-      hoopDrop.suspend();
-    }
-  };
-
-  const selectGame = (gameId) => {
-    if (gameId !== "clockwork-grove" && gameId !== "hoop-drop") return;
-    if (gameId === "hoop-drop") cancelTikuToyHop();
-    pauseOtherGame(gameId);
-    setActiveGameId(gameId);
-  };
-
-  const launchGame = () => {
-    if (!sceneApi.current || !gameControllerRef.current) {
-      setMessage("Your playground is still loading. Try again in a moment.");
-      return;
-    }
-
-    if (!CLOCKWORK_GROVE_READY) {
-      setMessage("The Clockwork Grove is coming soon.");
-      return;
-    }
-
-    pauseOtherGame("clockwork-grove");
-    setActiveGameId("clockwork-grove");
-    const game = gameControllerRef.current;
-
-    if (game.status === "paused") {
-      game.resume();
-      setGameSnapshot(game.getSnapshot());
-      setMessage("The Clockwork Grove resumed.");
-      return;
-    }
-
-    if (game.status !== "playing") {
-      game.start();
-      setGameSnapshot(game.getSnapshot());
-      setMessage(
-        "The Sleeping Grove is ready. Complete the three linked character puzzles.",
-      );
-      return;
-    }
-
-    setMessage("The Clockwork Grove is already in progress.");
-  };
-
-  const pauseGame = () => {
-    const game = gameControllerRef.current;
-
-    if (!game) return;
-
-    if (game.status === "playing") {
-      game.pause();
-      setMessage("The Clockwork Grove paused.");
-    } else if (game.status === "paused") {
-      game.resume();
-      setMessage("Back in the grove.");
-    }
-  };
-
-  const resetGame = () => {
-    const game = gameControllerRef.current;
-
-    if (!game) return;
-
-    game.reset();
-    setGameStatus("idle");
-    setGameScore(0);
-    setGameSnapshot(game.getSnapshot());
-    setMessage("The Sleeping Grove is ready. Start when you are!");
-  };
-
-  const useGroveAbility = () => {
-    const game = gameControllerRef.current;
-    if (!game) return;
-    const abilityMessage = game.activate(selected);
-    const snapshot = game.getSnapshot();
-    setGameSnapshot(snapshot);
-    setMessage(abilityMessage);
-  };
-
-  const startHoopDrop = () => {
-    const game = hoopDropControllerRef.current;
-    if (!sceneApi.current || !game) {
-      setMessage("The Living World is still loading. Try again in a moment.");
-      return;
-    }
-
-    cancelTikuToyHop();
-    pauseOtherGame("hoop-drop");
-    setActiveGameId("hoop-drop");
-    setActivePanel("game");
-    if (game.status === "paused") {
-      game.resume();
-    } else if (game.status !== "playing") {
-      game.start();
-    }
-  };
-
-  const pauseHoopDrop = () => {
-    const game = hoopDropControllerRef.current;
-    if (!game) return;
-
-    setActiveGameId("hoop-drop");
-    if (game.status === "playing") game.pause();
-    else if (game.status === "paused") game.resume();
-  };
-
-  const resetHoopDrop = () => {
-    const game = hoopDropControllerRef.current;
-    if (!game) return;
-
-    setActiveGameId("hoop-drop");
-    game.reset();
-  };
-
-  const replayHoopDrop = () => {
-    const game = hoopDropControllerRef.current;
-    if (!game) return;
-
-    pauseOtherGame("hoop-drop");
-    setActiveGameId("hoop-drop");
-    game.replay();
-  };
+    if (!api) return;
+    const creature = findCreature(api, creatureId);
+    if (!creature) return;
+    creature.userData.reactionUntil = performance.now() + 950;
+    creature.userData.jumpVelocity = Math.max(
+      creature.userData.jumpVelocity || 0,
+      creatureId === "bunny" ? 4.6 : 3.2,
+    );
+  }, []);
 
   useEffect(() => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (typeof window !== "undefined") {
+      window.scrollTo({
+        top: 0,
+        behavior: prefersReduced ? "auto" : "smooth",
+      });
+    }
+  }, [experience]);
+
+  useEffect(() => {
+    const keepsCamera = experience === "world" || experience === "gestures";
     if (experience === "world") return;
 
     const activePointerObject = pointerDrag.current?.target;
@@ -2512,32 +2578,16 @@ function App() {
     }
 
     if (
-      cameraStream.current ||
-      cameraRequest.current !== null ||
-      handTask.current ||
-      trackingFrame.current ||
-      cameraOn ||
-      trackingOn ||
-      mode === "camera"
+      !keepsCamera &&
+      (cameraStream.current ||
+        cameraRequest.current !== null ||
+        handTask.current ||
+        trackingFrame.current ||
+        cameraOn ||
+        trackingOn ||
+        mode === "camera")
     ) {
       stopCamera();
-    }
-
-    const game = gameControllerRef.current;
-
-    if (game && game.status === "playing") {
-      game.pause();
-      setGameStatus("paused");
-      setMessage("The Clockwork Grove paused while you explore elsewhere.");
-    }
-
-    const hoopDrop = hoopDropControllerRef.current;
-    if (hoopDrop) {
-      if (hoopDrop.status === "playing") {
-        hoopDrop.pause();
-        setMessage("Hoop Drop paused while you explore elsewhere.");
-      }
-      hoopDrop.suspend();
     }
   }, [
     cameraOn,
@@ -2548,39 +2598,19 @@ function App() {
     trackingOn,
   ]);
 
-  const launchGameFromHub = (gameId = "clockwork-grove") => {
-    if (gameId === "hoop-drop") {
-      setActivePanel("game");
-      navigateExperience("world");
-      startHoopDrop();
-      return;
-    }
-
-    if (!CLOCKWORK_GROVE_READY) {
-      setMessage("The Clockwork Grove is coming soon.");
-      return;
-    }
-
-    setActivePanel("game");
-    navigateExperience("world");
-    launchGame();
+  const greetCreature = (creatureId) => {
+    setSelected(creatureId);
+    triggerCreatureReaction(creatureId);
+    const friend = CREATURES.find((item) => item.id === creatureId);
+    if (friend) setMessage(`${friend.name} waves hello!`);
   };
 
-  const startGesturesFromHub = () => {
-    setActivePanel(null);
-    navigateExperience("world");
-    void startHandTracking();
+  const openCompanionForCreature = (creatureId) => {
+    setSelected(creatureId);
+    triggerCreatureReaction(creatureId);
+    navigateExperience("companion");
   };
 
-  const openStudioFromHub = () => {
-    setActivePanel("studio");
-    navigateExperience("world");
-  };
-
-  const hasToys =
-    sceneApi.current?.objects.some(
-      (object) => object.userData.kind === "toy",
-    ) ?? false;
   const persistenceNotices = [
     persistenceNotice,
     progressStore.getPersistenceNotice(),
@@ -2591,22 +2621,20 @@ function App() {
     <AppShell
       experience={experience}
       persistenceNotice={[...new Set(persistenceNotices)].join(" ")}
-      mode={mode}
-      cameraOn={cameraOn}
-      cameraPending={cameraRequest.current !== null}
-      trackingOn={trackingOn}
-      trackingLoading={trackingLoading}
-      status={status}
-      onCameraToggle={toggleCamera}
-      onTrackingToggle={toggleHandTracking}
     >
       <FieldOverlay
         previewMode={experience !== "world"}
+        sharedCameraVisible={experience === "world" || experience === "gestures"}
         mode={mode}
         cameraOn={cameraOn}
+        cameraPending={cameraRequest.current !== null}
         trackingOn={trackingOn}
+        trackingLoading={trackingLoading}
+        onCameraToggle={toggleCamera}
+        onTrackingToggle={toggleHandTracking}
         status={status}
         handSeen={handSeen}
+        activeGesture={activeGesture}
         environment={environment}
         setEnvironment={setEnvironment}
         selected={selected}
@@ -2629,36 +2657,44 @@ function App() {
         onUpdateStudioCreation={updateStudioCreation}
         onOpenStudioCreation={openStudioCreation}
         onRemoveStudioCreation={deleteStudioCreation}
-        gameStatus={gameStatus}
-        gameScore={gameScore}
-        gameSnapshot={gameSnapshot}
-        activeGameId={activeGameId}
-        onSelectGame={selectGame}
-        hoopDropStatus={hoopDropStatus}
-        hoopDropSnapshot={hoopDropSnapshot}
-        progressSnapshot={progressSnapshot}
-        hasToys={hasToys}
         startCamera={startCamera}
-        startGame={launchGame}
-        startHoopDrop={startHoopDrop}
-        pauseHoopDrop={pauseHoopDrop}
-        resetHoopDrop={resetHoopDrop}
-        replayHoopDrop={replayHoopDrop}
-        useGroveAbility={useGroveAbility}
-        pauseGame={pauseGame}
-        resetGame={resetGame}
         resetLivingWorld={resetLivingWorld}
         cameraVideoRef={videoRef}
         sceneMountRef={mountRef}
       />
       <ExperienceScreen
         experience={experience}
-        gameStatus={gameStatus}
-        hoopDropStatus={hoopDropStatus}
+        environmentName={(ENVIRONMENTS[environment] || ENVIRONMENTS.meadow).name}
+        environment={environment}
+        setEnvironment={setEnvironment}
+        selected={selected}
+        setSelected={setSelected}
+        chosen={chosen}
+        cameraOn={cameraOn}
+        trackingOn={trackingOn}
+        trackingLoading={trackingLoading}
+        activeGesture={activeGesture}
+        handStreamRef={handStreamRef}
+        onToggleCamera={toggleCamera}
+        onToggleTracking={toggleHandTracking}
+        message={message}
+        studioColor={studioColor}
+        setStudioColor={setStudioColor}
+        studioScale={studioScale}
+        setStudioScale={setStudioScale}
+        characterAppearances={characterAppearances}
+        studioCreations={studioState.creations}
+        activeStudioCreationId={activeStudioCreationId}
+        onSaveStudioCreation={saveStudioCreation}
+        onUpdateStudioCreation={updateStudioCreation}
+        onOpenStudioCreation={openStudioCreation}
+        onRemoveStudioCreation={deleteStudioCreation}
+        onClearActiveCreation={clearActiveStudioCreation}
+        onApplyToLivingWorld={applyStudioToWorld}
         progressSnapshot={progressSnapshot}
-        onLaunchGame={launchGameFromHub}
-        onStartGestures={startGesturesFromHub}
-        onOpenStudio={openStudioFromHub}
+        onGreetCreature={greetCreature}
+        onReactCreature={triggerCreatureReaction}
+        onOpenCompanion={openCompanionForCreature}
       />
     </AppShell>
   );

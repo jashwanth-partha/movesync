@@ -1,12 +1,3 @@
-import { registerGame } from "./gameRegistry.js";
-import {
-  createClockworkGroveController,
-  createClockworkGroveDefinition,
-} from "./clockwork-grove/clockworkGrove.js";
-import {
-  createHoopDropController,
-  createHoopDropDefinition,
-} from "./hoopDrop/hoopDrop.js";
-
-registerGame(createClockworkGroveDefinition, createClockworkGroveController);
-registerGame(createHoopDropDefinition, createHoopDropController);
+// Active Living World legacy game registrations were retired when
+// Skyrail Rush, Ludo Kingdom, and Portal Runner replaced those experiences.
+export {};

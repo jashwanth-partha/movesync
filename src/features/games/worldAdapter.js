@@ -26,6 +26,10 @@ export class LivingWorldAdapter {
     return api.selectedCreatureId ?? null;
   }
 
+  getHandWorldPosition() {
+    return this.sceneApi?.handWorldPosition ?? null;
+  }
+
   addGameLayer(layer) {
     this.sceneApi?.scene?.add(layer);
   }

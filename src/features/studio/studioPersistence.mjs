@@ -22,6 +22,11 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const VALID_FINISHES = new Set(["satin", "gloss", "matte", "velvet"]);
+const VALID_ACCESSORIES = new Set(["none", "crown", "scarf", "star-halo", "glasses"]);
+const VALID_EFFECTS = new Set(["halo", "sparkles", "prism", "clean"]);
+const VALID_IDLE_STYLES = new Set(["gentle", "bouncy", "curious", "calm"]);
+
 function validateCreations(creations) {
   if (
     !Array.isArray(creations) ||
@@ -50,14 +55,44 @@ function validateCreations(creations) {
       return null;
     }
 
-    ids.add(creation.id);
-    validated.push({
+    const entry = {
       id: creation.id,
       creatureId: creation.creatureId,
       color: creation.color.toLowerCase(),
       scale: creation.scale,
       environment: creation.environment,
-    });
+    };
+
+    if (creation.finish !== undefined) {
+      if (!VALID_FINISHES.has(creation.finish)) return null;
+      entry.finish = creation.finish;
+    }
+    if (creation.accessory !== undefined) {
+      if (!VALID_ACCESSORIES.has(creation.accessory)) return null;
+      entry.accessory = creation.accessory;
+    }
+    if (creation.effect !== undefined) {
+      if (!VALID_EFFECTS.has(creation.effect)) return null;
+      entry.effect = creation.effect;
+    }
+    if (creation.idleStyle !== undefined) {
+      if (!VALID_IDLE_STYLES.has(creation.idleStyle)) return null;
+      entry.idleStyle = creation.idleStyle;
+    }
+    if (creation.characterScale !== undefined) {
+      if (
+        typeof creation.characterScale !== "number" ||
+        !Number.isFinite(creation.characterScale) ||
+        creation.characterScale < 0.75 ||
+        creation.characterScale > 1.35
+      ) {
+        return null;
+      }
+      entry.characterScale = creation.characterScale;
+    }
+
+    ids.add(creation.id);
+    validated.push(entry);
   }
 
   return validated;

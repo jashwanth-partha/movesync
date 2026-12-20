@@ -1,11 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import {
   CREATURES,
   ENVIRONMENTS,
   MAX_FIELD_OBJECTS,
 } from "../features/playground/data";
-import { MAX_STUDIO_CREATIONS } from "../features/studio/studioPersistence.mjs";
+import { GESTURE_LABELS } from "../shared/hands/handGestures.mjs";
+import { playSelect } from "../shared/audio/soundEngine";
 
 const PANEL_COPY = {
   companions: {
@@ -17,22 +18,6 @@ const PANEL_COPY = {
     eyebrow: "OBJECTS FOR PLAY",
     title: "Give them something to do",
     description: "Each plaything has a little bounce and a mind of its own.",
-  },
-  environments: {
-    eyebrow: "FIELD NOTES",
-    title: "Change the atmosphere",
-    description: "Each place has its own light, landscape and quiet details.",
-  },
-  studio: {
-    eyebrow: "THE CREATURE STUDIO",
-    title: "Make it yours",
-    description: "Shape a companion, choose its world, and keep a creation to revisit.",
-  },
-  game: {
-    eyebrow: "THE CLOCKWORK GROVE / CHAPTER ONE",
-    title: "The Sleeping Grove",
-    description:
-      "Wake the grove by bouncing a gear, ringing a high switch, and redirecting hidden energy with Piku, Tiku, and Miku.",
   },
 };
 
@@ -51,22 +36,11 @@ function DockGlyph({ name }) {
         <path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12.2V21" />
       </>
     ),
-    environments: (
-      <>
-        <path d="M4 19c0-7.5 4.2-12 15-14-1 10.8-5.5 15-13 15" />
-        <path d="M6 19 16 9" />
-      </>
-    ),
     studio: (
       <>
         <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
         <circle cx="15" cy="7" r="2" />
         <circle cx="9" cy="17" r="2" />
-      </>
-    ),
-    game: (
-      <>
-        <path d="m12 3 2.5 5.7 6.2.5-4.7 4.1 1.4 6.1L12 16.2l-5.4 3.2L8 13.3 3.3 9.2l6.2-.5L12 3Z" />
       </>
     ),
   };
@@ -84,11 +58,17 @@ function FormMark({ type }) {
 
 function FieldOverlay({
   previewMode = false,
+  sharedCameraVisible = false,
   mode,
   cameraOn,
+  cameraPending,
   trackingOn,
+  trackingLoading,
+  onCameraToggle,
+  onTrackingToggle,
   status,
   handSeen,
+  activeGesture,
   environment,
   setEnvironment,
   selected,
@@ -111,29 +91,19 @@ function FieldOverlay({
   onUpdateStudioCreation,
   onOpenStudioCreation,
   onRemoveStudioCreation,
-  gameStatus,
-  gameScore,
-  gameSnapshot,
-  activeGameId,
-  onSelectGame,
-  hoopDropStatus,
-  hoopDropSnapshot,
-  progressSnapshot,
-  hasToys,
   startCamera,
-  startGame,
-  startHoopDrop,
-  pauseHoopDrop,
-  resetHoopDrop,
-  replayHoopDrop,
-  useGroveAbility,
-  pauseGame,
-  resetGame,
   resetLivingWorld,
   cameraVideoRef,
   sceneMountRef,
 }) {
-  const panel = activePanel ? PANEL_COPY[activePanel] : null;
+  const [zenHidden, setZenHidden] = useState(false);
+  const panel = !zenHidden && activePanel ? PANEL_COPY[activePanel] ?? null : null;
+
+  useEffect(() => {
+    if (activePanel && !PANEL_COPY[activePanel]) {
+      setActivePanel(null);
+    }
+  }, [activePanel, setActivePanel]);
 
   useEffect(() => {
     if (!activePanel) return undefined;
@@ -150,12 +120,6 @@ function FieldOverlay({
     setSelected(creature.id);
     setMessage(`${creature.name} is in focus.`);
   };
-  const abilityLabels = {
-    blob: "Bounce the gear",
-    bunny: "Hop to the switch",
-    bot: gameSnapshot?.scanned ? "Scan again" : "Scan the conduit",
-  };
-  const selectedAbility = abilityLabels[selected] || "Use character ability";
 
   return (
     <div
@@ -169,14 +133,29 @@ function FieldOverlay({
         className={`stage ${mode === "camera" ? "camera-stage" : ""}`}
         aria-label="Interactive playground"
       >
-        <video
-          ref={cameraVideoRef}
-          className="camera-video"
-          aria-hidden="true"
-          autoPlay
-          muted
-          playsInline
-        />
+        <div
+          className={`camera-pip${cameraOn && sharedCameraVisible ? " is-visible" : ""}`}
+          aria-hidden={!cameraOn || !sharedCameraVisible}
+        >
+          <video
+            ref={cameraVideoRef}
+            className="camera-pip-video"
+            autoPlay
+            muted
+            playsInline
+          />
+          {cameraOn && sharedCameraVisible && (
+            <div className="camera-pip-meta">
+              <span className={handSeen ? "is-live" : ""}>
+                {trackingOn
+                  ? activeGesture?.gesture && activeGesture.gesture !== "none"
+                    ? GESTURE_LABELS[activeGesture.gesture] || "Hand detected"
+                    : "Show palm"
+                  : "Camera live"}
+              </span>
+            </div>
+          )}
+        </div>
         <div className="scene-mount" ref={sceneMountRef} />
         <div className="stage-vignette" aria-hidden="true" />
 
@@ -186,9 +165,49 @@ function FieldOverlay({
         </div>
 
         <div className="stage-readout">
-          <span><i aria-hidden="true" />{String(objectCount).padStart(2, "0")} in the field</span>
+          <div className="stage-camera-controls" role="group" aria-label="Camera and hand tracking">
+            <button
+              type="button"
+              className={`stage-ctrl-btn${cameraOn ? " is-active" : ""}`}
+              aria-pressed={cameraOn}
+              disabled={cameraPending}
+              onClick={() => {
+                playSelect();
+                onCameraToggle();
+              }}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <rect x="2.5" y="5.5" width="11" height="9" rx="2" />
+                <path d="m13.5 8.5 4-2.2v7.4l-4-2.2z" />
+              </svg>
+              <span>{cameraPending ? "Opening..." : cameraOn ? "Camera on" : "Camera"}</span>
+            </button>
+            <button
+              type="button"
+              className={`stage-ctrl-btn${trackingOn ? " is-gesture" : ""}`}
+              aria-pressed={trackingOn}
+              disabled={trackingLoading}
+              onClick={() => {
+                playSelect();
+                onTrackingToggle();
+              }}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M6.5 10.5V5.2a1 1 0 1 1 2 0v4.1M8.5 9.2V4a1 1 0 1 1 2 0v5.2M10.5 9.2V4.8a1 1 0 1 1 2 0v5.4M12.5 10.2V7a1 1 0 1 1 2 0v5.2a4.5 4.5 0 0 1-4.5 4.5H9.2a4.2 4.2 0 0 1-3.3-1.6L3.6 12a1.1 1.1 0 0 1 1.7-1.4l1.2 1.2" />
+              </svg>
+              <span>
+                {trackingLoading
+                  ? "Loading..."
+                  : trackingOn
+                    ? "Hands on"
+                    : "Hands"}
+              </span>
+            </button>
+          </div>
+          <span className="stage-count">{String(objectCount).padStart(2, "0")} in field</span>
           <button
             type="button"
+            className="stage-reset-btn"
             onClick={resetLivingWorld}
             aria-label="Reset Living World"
           >
@@ -212,32 +231,63 @@ function FieldOverlay({
         )}
       </section>
 
-      <nav className="world-dock" aria-label="Field tools">
-        {Object.keys(PANEL_COPY).map((key) => (
-          <button
-            key={key}
-            className={activePanel === key ? "dock-tool active" : "dock-tool"}
-            type="button"
-            aria-label={PANEL_COPY[key].title}
-            aria-expanded={activePanel === key}
-            aria-controls={activePanel === key ? "field-popover" : undefined}
-            onClick={() => setActivePanel((current) => current === key ? null : key)}
+      <nav
+        className={`world-dock${zenHidden ? " is-collapsed" : ""}`}
+        aria-label="Field tools"
+      >
+        {!zenHidden &&
+          Object.keys(PANEL_COPY).map((key) => (
+            <button
+              key={key}
+              className={activePanel === key ? "dock-tool active" : "dock-tool"}
+              type="button"
+              aria-label={PANEL_COPY[key].title}
+              aria-expanded={activePanel === key}
+              aria-controls={activePanel === key ? "field-popover" : undefined}
+              onClick={() => setActivePanel((current) => (current === key ? null : key))}
+            >
+              <DockGlyph name={key} />
+              <span>
+                {{
+                  companions: "Friends",
+                  playthings: "Play",
+                }[key]}
+              </span>
+            </button>
+          ))}
+        {!zenHidden && (
+          <a
+            href="#studio"
+            className="dock-tool dock-tool--studio"
+            aria-label="Open Studio to customize characters and world theme"
+            onClick={() => {
+              playSelect();
+              setActivePanel(null);
+            }}
           >
-            <DockGlyph name={key} />
-            <span>{{
-              companions: "Friends",
-              playthings: "Play",
-              environments: "Worlds",
-              studio: "Studio",
-              game: "Game",
-            }[key]}</span>
-          </button>
-        ))}
+            <DockGlyph name="studio" />
+            <span>Studio</span>
+          </a>
+        )}
+        <button
+          type="button"
+          className="dock-tool dock-tool--zen"
+          aria-expanded={!zenHidden}
+          aria-label={zenHidden ? "Show world tools" : "Hide world tools for Zen view"}
+          onClick={() => {
+            playSelect();
+            if (!zenHidden) setActivePanel(null);
+            setZenHidden((hidden) => !hidden);
+          }}
+        >
+          <span aria-hidden="true">{zenHidden ? "▴" : "▾"}</span>
+          <span>{zenHidden ? "Tools" : "Zen"}</span>
+        </button>
       </nav>
 
       {panel && (
         <aside
-          className="field-popover"
+          className="field-popover field-popover--tray"
           id="field-popover"
           aria-labelledby="popover-title"
         >
@@ -313,365 +363,11 @@ function FieldOverlay({
                   <i aria-hidden="true">+</i>
                 </button>
               ))}
-              <label className="scale-control">
-                <span className="scale-heading">
-                  <span>Next plaything scale</span>
-                  <strong>{studioScale.toFixed(2)}×</strong>
-                </span>
-                <input
-                  type="range"
-                  min="0.65"
-                  max="1.6"
-                  step="0.05"
-                  value={studioScale}
-                  onChange={(event) => setStudioScale(Number(event.target.value))}
-                  aria-label="Next plaything scale"
-                />
-              </label>
-            </div>
-          )}
-
-          {activePanel === "environments" && (
-            <div className="environment-picker" role="group" aria-label="Choose field atmosphere">
-              {Object.entries(ENVIRONMENTS).map(([key, preset]) => (
-                <button
-                  className={environment === key ? "environment-option active" : "environment-option"}
-                  key={key}
-                  type="button"
-                  aria-pressed={environment === key}
-                  onClick={() => setEnvironment(key)}
-                >
-                  <span className={`environment-swatch swatch-${key}`} aria-hidden="true" />
-                  <span><strong>{preset.name}</strong><small>{{
-                    meadow: "Sun-warmed and green",
-                    dusk: "Quiet blue hour",
-                    candy: "Soft color and light",
-                  }[key]}</small></span>
-                  <i aria-hidden="true">{environment === key ? "✓" : ""}</i>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {activePanel === "studio" && (
-            <div className="studio-controls">
-              <div className="studio-focus">
-                <span className={`focus-portrait portrait-${chosen.id}`} aria-hidden="true" />
-                <span><small>IN FOCUS</small><strong>{chosen.name}</strong></span>
-                <span className="focus-type">{chosen.type}</span>
-              </div>
-              <div className="palette-heading">
-                <span>Companion color</span><span>{studioColor.toUpperCase()}</span>
-              </div>
-              <div className="palette-row">
-                {["#91d8bd", "#f0b5c4", "#f2c879", "#91b9e7", "#b6a0e0", "#f3a88e"].map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    className={studioColor === color ? "palette-swatch active" : "palette-swatch"}
-                    style={{ backgroundColor: color }}
-                    onClick={() => setStudioColor(color)}
-                    aria-label={`Set color ${color}`}
-                    aria-pressed={studioColor === color}
-                  />
-                ))}
-                <label className="custom-swatch" title="Choose a custom color">
-                  <input
-                    type="color"
-                    value={studioColor}
-                    onChange={(event) => setStudioColor(event.target.value)}
-                    aria-label="Choose a custom companion and toy color"
-                  />
-                  <span aria-hidden="true">+</span>
-                </label>
-              </div>
-              <label className="studio-setting">
-                <span>World atmosphere</span>
-                <select
-                  value={environment}
-                  onChange={(event) => setEnvironment(event.target.value)}
-                >
-                  {Object.entries(ENVIRONMENTS).map(([key, preset]) => (
-                    <option value={key} key={key}>{preset.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="scale-control studio-scale-control">
-                <span className="scale-heading">
-                  <span>Next plaything scale</span>
-                  <strong>{studioScale.toFixed(2)}×</strong>
-                </span>
-                <input
-                  type="range"
-                  min="0.65"
-                  max="1.6"
-                  step="0.05"
-                  value={studioScale}
-                  onChange={(event) => setStudioScale(Number(event.target.value))}
-                  aria-label="Studio plaything scale"
-                />
-              </label>
-              <p className="studio-note">
-                Your companion color and plaything settings are saved with this creation.
+              <p className="field-capacity">
+                Customize character looks, worlds, and drop scale in{" "}
+                <a href="#studio" className="field-studio-link">Studio ↗</a>
               </p>
-              <div className="studio-save-actions">
-                {activeStudioCreationId && (
-                  <button
-                    className="game-action"
-                    type="button"
-                    onClick={onUpdateStudioCreation}
-                  >
-                    Save changes
-                  </button>
-                )}
-                <button
-                  className={activeStudioCreationId ? "studio-save-secondary" : "game-action"}
-                  type="button"
-                  onClick={onSaveStudioCreation}
-                  disabled={studioCreations.length >= MAX_STUDIO_CREATIONS}
-                >
-                  Save as new creation
-                </button>
-              </div>
-              <section className="studio-saved" aria-labelledby="studio-saved-title">
-                <h3 id="studio-saved-title">
-                  Saved creations ({studioCreations.length}/{MAX_STUDIO_CREATIONS})
-                </h3>
-                {studioCreations.length === 0 ? (
-                  <p className="studio-note">Your saved creations will appear here.</p>
-                ) : (
-                  <ul className="studio-creation-list">
-                    {studioCreations.map((creation) => {
-                      const creature = CREATURES.find(
-                        (item) => item.id === creation.creatureId,
-                      );
-                      return (
-                        <li className="studio-creation" key={creation.id}>
-                          <span
-                            className={`focus-portrait portrait-${creature.id}`}
-                            style={{ backgroundColor: creation.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="studio-creation-copy">
-                            <strong>{creature.name}</strong>
-                            <small>
-                              {ENVIRONMENTS[creation.environment].name} · {creation.scale.toFixed(2)}×
-                            </small>
-                          </span>
-                          <div className="studio-creation-actions">
-                            <button
-                              className="studio-creation-open"
-                              type="button"
-                              onClick={() => onOpenStudioCreation(creation.id)}
-                              aria-label={`Open and edit ${creature.name} creation`}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              className="studio-creation-remove"
-                              type="button"
-                              onClick={() => onRemoveStudioCreation(creation.id)}
-                              aria-label={`Remove ${creature.name} creation`}
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
             </div>
-          )}
-
-          {activePanel === "game" && (
-            <section className="game-controls" aria-label="Living World games">
-              <div className="game-switcher" role="group" aria-label="Choose a game">
-                <button
-                  type="button"
-                  className="game-switch"
-                  aria-pressed={activeGameId === "clockwork-grove"}
-                  onClick={() => onSelectGame("clockwork-grove")}
-                >
-                  Sleeping Grove
-                </button>
-                <button
-                  type="button"
-                  className="game-switch"
-                  aria-pressed={activeGameId === "hoop-drop"}
-                  onClick={() => onSelectGame("hoop-drop")}
-                >
-                  Hoop Drop
-                </button>
-              </div>
-
-              {activeGameId === "hoop-drop" ? (
-                <div className="hoop-drop-controls">
-                  <div className="game-scoreline hoop-drop-scoreline">
-                    <div>
-                      <span>Round score</span>
-                      <strong>{hoopDropSnapshot.score}</strong>
-                    </div>
-                    <div>
-                      <span>Time</span>
-                      <strong>{hoopDropSnapshot.remainingSeconds}s</strong>
-                    </div>
-                  </div>
-                  <p className="game-hint">
-                    Drag a plaything into the glowing hoop. Mouse and touch
-                    work without a camera; optional hand tracking also works.
-                    Only your drop can score.
-                  </p>
-                  {!hasToys && (
-                    <div className="hoop-drop-empty">
-                      <p>
-                        Add a plaything from your Living World to start scoring.
-                      </p>
-                      <button
-                        className="game-action"
-                        type="button"
-                        onClick={() => addToy("sphere")}
-                      >
-                        Add a plaything
-                      </button>
-                    </div>
-                  )}
-                  {hoopDropStatus === "idle" && (
-                    <button
-                      className="game-action"
-                      type="button"
-                      onClick={startHoopDrop}
-                    >
-                      Start 45-second round
-                    </button>
-                  )}
-                  {hoopDropStatus === "playing" && (
-                    <div className="hoop-drop-actions">
-                      <button
-                        className="game-action"
-                        type="button"
-                        onClick={pauseHoopDrop}
-                      >
-                        Pause round
-                      </button>
-                      <button
-                        className="game-reset"
-                        type="button"
-                        onClick={resetHoopDrop}
-                      >
-                        Reset round
-                      </button>
-                    </div>
-                  )}
-                  {hoopDropStatus === "paused" && (
-                    <div className="hoop-drop-actions">
-                      <button
-                        className="game-action"
-                        type="button"
-                        onClick={pauseHoopDrop}
-                      >
-                        Resume round
-                      </button>
-                      <button
-                        className="game-reset"
-                        type="button"
-                        onClick={resetHoopDrop}
-                      >
-                        Reset round
-                      </button>
-                    </div>
-                  )}
-                  {hoopDropStatus === "finished" && (
-                    <div className="hoop-drop-end">
-                      <p role="status">
-                        Round complete: {hoopDropSnapshot.score}{" "}
-                        {hoopDropSnapshot.score === 1 ? "drop" : "drops"}.
-                      </p>
-                      <p>
-                        Best score:{" "}
-                        {progressSnapshot["hoop-drop"]?.bestScore ?? 0}
-                      </p>
-                      <button
-                        className="game-action"
-                        type="button"
-                        onClick={replayHoopDrop}
-                      >
-                        Play another round
-                      </button>
-                    </div>
-                  )}
-                  {hoopDropStatus !== "finished" && (
-                    <p className="game-hint" aria-live="polite">
-                      {hoopDropSnapshot.message}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <div className="game-scoreline grove-scoreline">
-                    <div><span>Grove restored</span><strong>{gameScore}<small> / 3</small></strong></div>
-                    <div><span>Chapter</span><strong>The Sleeping Grove</strong></div>
-                  </div>
-
-                  <ol className="grove-objectives" aria-label="Grove objectives">
-                    {gameSnapshot.objectives.map((objective, index) => (
-                      <li
-                        className={index < gameSnapshot.step ? "complete" : index === gameSnapshot.step ? "current" : ""}
-                        key={objective}
-                      >
-                        <span aria-hidden="true">{index < gameSnapshot.step ? "✓" : String(index + 1).padStart(2, "0")}</span>
-                        {objective}
-                      </li>
-                    ))}
-                  </ol>
-
-                  {gameStatus === "idle" || gameStatus === "finished" ? (
-                    <button className="game-action" type="button" onClick={startGame}>
-                      {gameStatus === "finished" ? "Play The Sleeping Grove again" : "Begin The Sleeping Grove"}
-                    </button>
-                  ) : (
-                    <>
-                      <div className="grove-crew" role="group" aria-label="Choose a character">
-                        {CREATURES.map((creature) => (
-                          <button
-                            key={creature.id}
-                            type="button"
-                            className={selected === creature.id ? "grove-crew-member selected" : "grove-crew-member"}
-                            aria-pressed={selected === creature.id}
-                            onClick={() => setSelected(creature.id)}
-                          >
-                            <span className={`focus-portrait portrait-${creature.id}`} aria-hidden="true" />
-                            {creature.name}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        className="game-action grove-ability"
-                        type="button"
-                        onClick={useGroveAbility}
-                        disabled={gameStatus !== "playing"}
-                      >
-                        {selectedAbility}
-                        <span>{CREATURES.find((creature) => creature.id === selected)?.name}</span>
-                      </button>
-                      <p className="game-hint" aria-live="polite">{gameSnapshot.message}</p>
-                      <button className="game-reset" type="button" onClick={pauseGame}>
-                        {gameStatus === "paused" ? "Resume the game" : "Pause the game"}
-                      </button>
-                    </>
-                  )}
-                  {gameStatus === "finished" && (
-                    <p className="game-hint grove-completion" role="status">
-                      The Groveheart is glowing again. You solved it together!
-                    </p>
-                  )}
-                  {gameStatus !== "idle" && (
-                    <button className="game-reset" type="button" onClick={resetGame}>Reset chapter</button>
-                  )}
-                </>
-              )}
-            </section>
           )}
         </aside>
       )}

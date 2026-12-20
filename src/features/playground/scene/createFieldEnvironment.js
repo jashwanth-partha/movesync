@@ -130,6 +130,136 @@ function createPollen(environment, color) {
   return pollen;
 }
 
+function createFireflies(environment, preset) {
+  const count = 34;
+  const positions = new Float32Array(count * 3);
+  const phases = new Float32Array(count);
+
+  for (let index = 0; index < count; index += 1) {
+    const offset = index * 3;
+    const angle = (index / count) * Math.PI * 2 + (index % 5) * 0.27;
+    const radius = 3.2 + ((index * 13) % 48) / 10;
+    positions[offset] = Math.cos(angle) * radius;
+    positions[offset + 1] = 0.45 + ((index * 11) % 34) / 10;
+    positions[offset + 2] = Math.sin(angle) * radius * 0.82;
+    phases[index] = index * 2.13;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const tint =
+    preset.id === "dusk"
+      ? 0xffdfb0
+      : preset.id === "candy"
+        ? 0xffc6ec
+        : preset.id === "aurora"
+          ? 0x7efce0
+          : preset.id === "sunlit"
+            ? 0xffe49b
+            : 0xe9ff9c;
+  const material = new THREE.PointsMaterial({
+    color: tint,
+    size: preset.id === "dusk" || preset.id === "aurora" ? 0.11 : 0.085,
+    transparent: true,
+    opacity: preset.id === "dusk" || preset.id === "aurora" ? 0.92 : 0.55,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  });
+  const fireflies = new THREE.Points(geometry, material);
+  fireflies.name = "world-fireflies";
+  fireflies.userData.basePositions = positions.slice();
+  fireflies.userData.phases = phases;
+  environment.add(fireflies);
+  return fireflies;
+}
+
+function createDiscoveryOrbs(environment, preset) {
+  const specs = [
+    { id: "orb-north", pos: [-3.9, 1.45, -2.5], color: 0x9be8d8, phase: 0.4 },
+    { id: "orb-east", pos: [4.25, 1.25, -1.6], color: 0xf4c87a, phase: 1.9 },
+    { id: "orb-west", pos: [-4.4, 1.15, 1.35], color: 0xf0b5c4, phase: 3.1 },
+    { id: "orb-south", pos: [3.85, 1.5, 1.85], color: 0x91b9e7, phase: 4.5 },
+  ];
+  const crystalGeo = new THREE.OctahedronGeometry(0.22, 0);
+  const haloGeo = new THREE.RingGeometry(0.28, 0.34, 24);
+  const orbs = specs.map((spec) => {
+    const group = new THREE.Group();
+    group.name = spec.id;
+    group.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: spec.color,
+      emissive: spec.color,
+      emissiveIntensity: preset.id === "dusk" ? 0.85 : 0.48,
+      roughness: 0.18,
+      metalness: 0.32,
+      transparent: true,
+      opacity: 0.94,
+    });
+    const crystal = new THREE.Mesh(crystalGeo, mat);
+    crystal.castShadow = true;
+    crystal.userData = { discoveryOrbId: spec.id };
+    group.add(crystal);
+
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: spec.color,
+      transparent: true,
+      opacity: 0.38,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const halo = new THREE.Mesh(haloGeo, haloMat);
+    halo.rotation.x = Math.PI * 0.42;
+    group.add(halo);
+
+    environment.add(group);
+    return {
+      id: spec.id,
+      group,
+      crystal,
+      halo,
+      baseY: spec.pos[1],
+      phase: spec.phase,
+      pulse: 0,
+      cooldown: 0,
+    };
+  });
+  return orbs;
+}
+
+function createChimePad(environment, preset) {
+  const padGroup = new THREE.Group();
+  padGroup.name = "world-chime-pad";
+  padGroup.position.set(0, 0.015, 2.35);
+
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: preset.path,
+    roughness: 0.48,
+    metalness: 0.18,
+  });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.76, 0.06, 28), baseMat);
+  base.receiveShadow = true;
+  base.userData = { isChimePad: true };
+  padGroup.add(base);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: preset.pollen,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.54, 32), ringMat);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.036;
+  padGroup.add(innerRing);
+
+  environment.add(padGroup);
+  return { group: padGroup, base, innerRing, pulse: 0 };
+}
+
 export function createFieldEnvironment(scene, preset) {
   const floor = new THREE.Mesh(
     createTerrainGeometry(preset.terrainRelief),
@@ -167,6 +297,23 @@ export function createFieldEnvironment(scene, preset) {
   sunlight.shadow.bias = -0.0004;
   sunlight.shadow.radius = 5;
   scene.add(sunlight);
+
+  const rimColor =
+    preset.id === "dusk"
+      ? 0xffb38a
+      : preset.id === "candy"
+        ? 0xffb7e2
+        : preset.id === "aurora"
+          ? 0x72f7df
+          : preset.id === "sunlit"
+            ? 0xffd58a
+            : 0xbde8ff;
+  const rimLight = new THREE.DirectionalLight(
+    rimColor,
+    preset.id === "dusk" || preset.id === "aurora" ? 0.95 : 0.65,
+  );
+  rimLight.position.set(-6.5, 5.2, -7.5);
+  scene.add(rimLight);
 
   const landscapes = createLandscapes(ENVIRONMENTS);
   Object.values(landscapes).forEach((landscape) => scene.add(landscape));
@@ -213,17 +360,24 @@ export function createFieldEnvironment(scene, preset) {
   environment.add(ring);
 
   const pollen = createPollen(environment, preset.pollen);
+  const fireflies = createFireflies(environment, preset);
+  const discoveryOrbs = createDiscoveryOrbs(environment, preset);
+  const chimePad = createChimePad(environment, preset);
 
   return {
     floor,
     ambient,
     sunlight,
+    rimLight,
     fog,
     landscapes,
     environment,
     plants,
     ring,
     pollen,
+    fireflies,
+    discoveryOrbs,
+    chimePad,
     materials,
     preset,
   };
@@ -247,6 +401,45 @@ export function applyFieldEnvironment(field, preset) {
   field.materials.flower.color.setHex(preset.pollen);
   field.pollen.material.color.setHex(preset.pollen);
   field.ring.material.color.setHex(preset.path);
+  if (field.rimLight) {
+    field.rimLight.color.setHex(
+      preset.id === "dusk"
+        ? 0xffb38a
+        : preset.id === "candy"
+          ? 0xffb7e2
+          : preset.id === "aurora"
+            ? 0x72f7df
+            : preset.id === "sunlit"
+              ? 0xffd58a
+              : 0xbde8ff,
+    );
+    field.rimLight.intensity = preset.id === "dusk" || preset.id === "aurora" ? 0.95 : 0.65;
+  }
+  if (field.fireflies) {
+    field.fireflies.material.color.setHex(
+      preset.id === "dusk"
+        ? 0xffdfb0
+        : preset.id === "candy"
+          ? 0xffc6ec
+          : preset.id === "aurora"
+            ? 0x7efce0
+            : preset.id === "sunlit"
+              ? 0xffe49b
+              : 0xe9ff9c,
+    );
+    field.fireflies.material.size = preset.id === "dusk" || preset.id === "aurora" ? 0.11 : 0.085;
+    field.fireflies.material.opacity = preset.id === "dusk" || preset.id === "aurora" ? 0.92 : 0.55;
+  }
+  if (field.discoveryOrbs) {
+    field.discoveryOrbs.forEach((orb) => {
+      orb.crystal.material.emissiveIntensity =
+        preset.id === "dusk" || preset.id === "aurora" ? 0.85 : 0.48;
+    });
+  }
+  if (field.chimePad) {
+    field.chimePad.base.material.color.setHex(preset.path);
+    field.chimePad.innerRing.material.color.setHex(preset.pollen);
+  }
   Object.entries(field.landscapes).forEach(([key, landscape]) => {
     landscape.visible = key === preset.id;
   });
