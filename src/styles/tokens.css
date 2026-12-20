@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light;
+
+  /* Core brand palette */
+  --color-background: #f3f0e7;
+  --color-surface: #fbf9f3;
+  --color-surface-elevated: #fdfcf8;
+  --color-surface-translucent: rgb(251 249 243 / 92%);
+  --color-text: #1f2c27;
+  --color-text-secondary: #536359;
+  --color-stage: #183d31;
+  --color-stage-deep: #0e261e;
+  --color-stage-glass: rgb(14 38 30 / 82%);
+  --color-stage-border: rgb(243 240 231 / 18%);
+  --color-action: #2b5441;
+  --color-action-hover: #1f3f30;
+  --color-accent: #75956e;
+  --color-gesture: #d9f27a;
+  --color-gesture-hover: #c9e85f;
+  --color-play: #e77c61;
+  --color-camera: #a6c6d4;
+  --color-border: #d7ded4;
+  --color-border-strong: #c0cbbd;
+
+  /* Character atmosphere accents (matching data.js) */
+  --char-piku: #91d8bd;
+  --char-piku-ink: #174435;
+  --char-piku-soft: #e3f4ec;
+  --char-tiku: #f0b5c4;
+  --char-tiku-ink: #6a2f40;
+  --char-tiku-soft: #faeaee;
+  --char-miku: #f2c879;
+  --char-miku-ink: #5a4212;
+  --char-miku-soft: #faf1dc;
+
+  /* Typography */
+  --font-interface: "Manrope", "Avenir Next", "Segoe UI", sans-serif;
+  --font-editorial: "Fraunces", Georgia, serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+
+  /* Spacing & radii */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+
+  --radius-sm: 0.5rem;
+  --radius-control: 0.65rem;
+  --radius-panel: 1rem;
+  --radius-stage: 1.25rem;
+
+  /* Elevation & focus */
+  --shadow-stage: 0 22px 54px rgb(8 24 19 / 28%);
+  --shadow-panel: 0 18px 46px rgb(8 24 19 / 22%);
+  --shadow-soft: 0 8px 24px rgb(8 24 19 / 14%);
+  --focus-ring: 0 0 0 3px rgb(217 242 122 / 90%);
+
+  /* Motion */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-fast: 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-standard: 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-slow: 420ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Layout metrics */
+  --topbar-height: 68px;
+}

@@ -1,10667 +1,2703 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-
-
-
-
-
-
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import * as THREE from "three";
-
-
-
-
-
-
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-const ENVIRONMENTS = {
-
-
-
-
-
-
-
-  meadow: { name: "Meadow", background: 0xe8f1e9, floor: 0xdce9df },
-
-
-
-
-
-
-
-  dusk: { name: "Dusk", background: 0x282b46, floor: 0x414568 },
-
-
-
-
-
-
-
-  candy: { name: "Candy", background: 0xffedf4, floor: 0xf7dbe8 },
-
-
-
-
-
-
-
-};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-const CREATURES = [
-
-
-
-
-
-
-
-  { id: "blob", name: "BLOBBY", type: "Blob", color: 0x91d8bd, description: "A curious little explorer" },
-
-
-
-
-
-
-
-  { id: "bunny", name: "HOP", type: "Bunny", color: 0xf0b5c4, description: "Always ready to bounce" },
-
-
-
-
-
-
-
-  { id: "bot", name: "PIXEL", type: "Robot", color: 0xf2c879, description: "Your tiny digital friend" },
-
-
-
-
-
-
-
+import {
+  classifyHandPose,
+  detectHorizontalSwipe,
+  GESTURE_LABELS,
+} from "./shared/hands/handGestures.mjs";
+
+import AppShell from "./app/AppShell";
+import ExperienceScreen from "./app/ExperienceScreen";
+import FieldOverlay from "./app/FieldOverlay";
+import {
+  CREATURES,
+  ENVIRONMENTS,
+  MAX_FIELD_OBJECTS,
+} from "./features/playground/data";
+import {
+  disposeObjectResources,
+  makeCreature,
+  makeToy,
+} from "./features/playground/scene/actors";
+import {
+  findNearestToy,
+  getMotionScale,
+  isCooldownReady,
+} from "./features/playground/scene/characterBehavior.mjs";
+import {
+  createDefaultLivingWorld,
+  createLivingWorldObjectId,
+  loadLivingWorld,
+  saveLivingWorld,
+} from "./features/playground/persistence.mjs";
+import {
+  createStudioCreationId,
+  loadStudioCreations,
+  MAX_STUDIO_CREATIONS,
+  removeStudioCreation,
+  restoreStudioCreation,
+  saveStudioCreations,
+  upsertStudioCreation,
+} from "./features/studio/studioPersistence.mjs";
+import {
+  applyCharacterAppearanceToMesh,
+  clampCharacterScale,
+  mountCharacterAccessory,
+} from "./features/studio/characterStyle";
+import {
+  applyFieldEnvironment,
+  createFieldEnvironment,
+} from "./features/playground/scene/createFieldEnvironment";
+import { progressStore } from "./shared/progress/progressStore.mjs";
+import {
+  playBounce,
+  playCelebration,
+  playChime,
+} from "./shared/audio/soundEngine";
+
+const EXPERIENCE_IDS = [
+  "home",
+  "world",
+  "games",
+  "gestures",
+  "studio",
+  "companion",
 ];
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-function makeCreature(type, color) {
-
-
-
-
-
-
-
-  const root = new THREE.Group();
-
-
-
-
-
-
-
-  const material = new THREE.MeshStandardMaterial({
-
-
-
-
-
-
-
-    color,
-
-
-
-
-
-
-
-    roughness: 0.65,
-
-
-
-
-
-
-
-    metalness: 0.02,
-
-
-
-
-
-
-
-  });
-
-
-
-
-
-
-
-  material.userData.studioTint = true;
-
-
-
-
-
-
-
-  const dark = new THREE.MeshStandardMaterial({ color: 0x253b35, roughness: 0.55 });
-
-
-
-
-
-
-
-  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
-
-
-
-
-
-
-
-  const pink = new THREE.MeshStandardMaterial({ color: 0xf08ca4, roughness: 0.6 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const sphere = (x, y, z, sx, sy, sz, mat, parent = root) => {
-
-
-
-
-
-
-
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), mat);
-
-
-
-
-
-
-
-    mesh.position.set(x, y, z);
-
-
-
-
-
-
-
-    mesh.scale.set(sx, sy, sz);
-
-
-
-
-
-
-
-    mesh.castShadow = true;
-
-
-
-
-
-
-
-    mesh.receiveShadow = true;
-
-
-
-
-
-
-
-    parent.add(mesh);
-
-
-
-
-
-
-
-    return mesh;
-
-
-
-
-
-
-
-  };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  if (type === "Blob") {
-
-
-
-
-
-
-
-    sphere(0, 0.78, 0, 0.68, 0.7, 0.57, material);
-
-
-
-
-
-
-
-    sphere(-0.22, 0.92, 0.51, 0.09, 0.12, 0.07, white);
-
-
-
-
-
-
-
-    sphere(0.22, 0.92, 0.51, 0.09, 0.12, 0.07, white);
-
-
-
-
-
-
-
-    sphere(-0.22, 0.92, 0.575, 0.045, 0.065, 0.035, dark);
-
-
-
-
-
-
-
-    sphere(0.22, 0.92, 0.575, 0.045, 0.065, 0.035, dark);
-
-
-
-
-
-
-
-    sphere(0, 0.69, 0.57, 0.11, 0.045, 0.035, pink);
-
-
-
-
-
-
-
-    sphere(-0.48, 0.25, 0, 0.18, 0.22, 0.2, material);
-
-
-
-
-
-
-
-    sphere(0.48, 0.25, 0, 0.18, 0.22, 0.2, material);
-
-
-
-
-
-
-
-  } else if (type === "Bunny") {
-
-
-
-
-
-
-
-    sphere(0, 0.63, 0, 0.57, 0.55, 0.5, material);
-
-
-
-
-
-
-
-    sphere(-0.28, 1.38, 0, 0.16, 0.52, 0.15, material).rotation.z = -0.16;
-
-
-
-
-
-
-
-    sphere(0.28, 1.38, 0, 0.16, 0.52, 0.15, material).rotation.z = 0.16;
-
-
-
-
-
-
-
-    sphere(-0.28, 1.38, 0.12, 0.075, 0.34, 0.055, pink);
-
-
-
-
-
-
-
-    sphere(0.28, 1.38, 0.12, 0.075, 0.34, 0.055, pink);
-
-
-
-
-
-
-
-    sphere(-0.19, 0.77, 0.43, 0.075, 0.095, 0.06, white);
-
-
-
-
-
-
-
-    sphere(0.19, 0.77, 0.43, 0.075, 0.095, 0.06, white);
-
-
-
-
-
-
-
-    sphere(-0.19, 0.77, 0.49, 0.038, 0.055, 0.025, dark);
-
-
-
-
-
-
-
-    sphere(0.19, 0.77, 0.49, 0.038, 0.055, 0.025, dark);
-
-
-
-
-
-
-
-    sphere(0, 0.56, 0.49, 0.085, 0.065, 0.045, pink);
-
-
-
-
-
-
-
-    sphere(0, 0.12, -0.36, 0.2, 0.2, 0.2, white);
-
-
-
-
-
-
-
-  } else {
-
-
-
-
-
-
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.72), material);
-
-
-
-
-
-
-
-    body.position.y = 0.75;
-
-
-
-
-
-
-
-    body.castShadow = true;
-
-
-
-
-
-
-
-    root.add(body);
-
-
-
-
-
-
-
-    sphere(-0.2, 0.86, 0.38, 0.085, 0.11, 0.04, white);
-
-
-
-
-
-
-
-    sphere(0.2, 0.86, 0.38, 0.085, 0.11, 0.04, white);
-
-
-
-
-
-
-
-    sphere(-0.2, 0.86, 0.415, 0.04, 0.06, 0.025, dark);
-
-
-
-
-
-
-
-    sphere(0.2, 0.86, 0.415, 0.04, 0.06, 0.025, dark);
-
-
-
-
-
-
-
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.28, 8), dark);
-
-
-
-
-
-
-
-    antenna.position.set(0, 1.35, 0);
-
-
-
-
-
-
-
-    root.add(antenna);
-
-
-
-
-
-
-
-    sphere(0, 1.52, 0, 0.09, 0.09, 0.09, pink);
-
-
-
-
-
-
-
-    sphere(-0.57, 0.74, 0, 0.12, 0.3, 0.12, dark);
-
-
-
-
-
-
-
-    sphere(0.57, 0.74, 0, 0.12, 0.3, 0.12, dark);
-
-
-
-
-
-
-
-    sphere(-0.25, 0.18, 0, 0.15, 0.18, 0.16, dark);
-
-
-
-
-
-
-
-    sphere(0.25, 0.18, 0, 0.15, 0.18, 0.16, dark);
-
-
-
-
-
-
-
+const TOY_PULSE_RADIUS = 2.8;
+const TOY_PULSE_DURATION = 1.5;
+const MIKU_PULSE_COOLDOWN = 4;
+const TIKU_HOP_COOLDOWN = 2.6;
+
+function getExperienceFromHash() {
+  const route = window.location.hash.slice(1);
+
+  if (route === "playground") return "world";
+  return EXPERIENCE_IDS.includes(route) ? route : "home";
+}
+
+function createSceneObject(worldObject, withMotion = false, appearances = null) {
+  const savedAppearance =
+    worldObject.kind === "creature"
+      ? appearances?.[worldObject.creatureId] ?? null
+      : null;
+  const effectiveHex = savedAppearance?.color || worldObject.color;
+  const color = Number.parseInt(effectiveHex.slice(1), 16);
+  const object =
+    worldObject.kind === "creature"
+      ? makeCreature(
+          CREATURES.find((creature) => creature.id === worldObject.creatureId).type,
+          color,
+        )
+      : makeToy(color, worldObject.shape);
+
+  object.userData.worldId = worldObject.id;
+  object.userData.phase = Math.random() * Math.PI * 2;
+
+  if (worldObject.kind === "creature") {
+    const creature = CREATURES.find(
+      (item) => item.id === worldObject.creatureId,
+    );
+    const safeScale = clampCharacterScale(savedAppearance?.characterScale ?? 1);
+    object.position.set(worldObject.position.x, 0, worldObject.position.z);
+    object.userData.name = creature.name;
+    object.userData.creatureId = creature.id;
+    object.userData.personality = creature.personality;
+    object.userData.homeX = worldObject.position.x;
+    object.userData.homeZ = worldObject.position.z;
+    object.userData.jumpVelocity = 0;
+    object.userData.jumpHeight = 0;
+    object.userData.reactionUntil = 0;
+    object.userData.baseScale = safeScale;
+    object.userData.idleStyle = savedAppearance?.idleStyle || "gentle";
+
+    if (savedAppearance) {
+      applyCharacterAppearanceToMesh(object, {
+        color: effectiveHex,
+        finish: savedAppearance.finish || "satin",
+        characterScale: safeScale,
+      });
+      if (savedAppearance.accessory && savedAppearance.accessory !== "none") {
+        mountCharacterAccessory(object, creature.id, savedAppearance.accessory);
+      }
+    }
+    return object;
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  root.userData.kind = "creature";
-
-
-
-
-
-
-
-  root.userData.baseY = 0;
-
-
-
-
-
-
-
-  return root;
-
-
-
-
-
-
-
+  object.position.set(worldObject.position.x, 0.4, worldObject.position.z);
+  object.scale.setScalar(worldObject.scale);
+  object.userData.shape = worldObject.shape;
+  object.userData.vx = withMotion ? (Math.random() - 0.5) * 1.8 : 0;
+  object.userData.vy = withMotion ? 1.4 + Math.random() * 1.2 : 0;
+  object.userData.vz = withMotion ? (Math.random() - 0.5) * 1.8 : 0;
+  object.userData.bounce = 0.58;
+  object.userData.radius = worldObject.shape === "ring" ? 0.42 : 0.38;
+  object.userData.reactionUntil = 0;
+  return object;
 }
 
+function findCreature(api, creatureId) {
+  return api.objects.find(
+    (object) =>
+      object.userData.kind === "creature" &&
+      object.userData.creatureId === creatureId,
+  );
+}
 
+function finishCharacterMovement(object, queueWorldSave) {
+  object.userData.homeX = object.position.x;
+  object.userData.homeZ = object.position.z;
+  object.userData.characterInteraction = null;
+  queueWorldSave();
+}
 
+function nudgeToy(tiku, toy) {
+  const dx = toy.position.x - tiku.position.x;
+  const dz = toy.position.z - tiku.position.z;
+  const distance = Math.hypot(dx, dz);
+  const directionX = distance > 0.001 ? dx / distance : 1;
+  const directionZ = distance > 0.001 ? dz / distance : 0;
 
+  toy.userData.vx = (toy.userData.vx || 0) + directionX * 1.6;
+  toy.userData.vz = (toy.userData.vz || 0) + directionZ * 1.6;
+  toy.userData.vy = Math.max(toy.userData.vy || 0, 1.5);
+}
 
+function startCuriousDrift(api, x, z) {
+  const piku = findCreature(api, "blob");
+  if (!piku) return false;
 
+  piku.userData.characterInteraction = {
+    type: "curious-drift",
+    targetX: THREE.MathUtils.clamp(x, -5, 5),
+    targetZ: THREE.MathUtils.clamp(z, -3.5, 3.5),
+    endsAt: api.interactionTime + 3,
+  };
+  return true;
+}
 
+function startTikuHop(api, reducedMotion) {
+  const tiku = findCreature(api, "bunny");
+  if (!tiku) return false;
 
+  const now = api.interactionTime;
+  if (
+    !isCooldownReady(
+      tiku.userData.lastToyHopAt,
+      now,
+      TIKU_HOP_COOLDOWN,
+    )
+  ) {
+    return false;
+  }
 
+  const toy = findNearestToy(tiku.position, api.objects);
+  if (!toy) return false;
 
+  tiku.userData.lastToyHopAt = now;
+  tiku.userData.characterInteraction = {
+    type: "hop-to-toy",
+    toy,
+    endsAt: now + TIKU_HOP_COOLDOWN,
+    nudged: false,
+  };
+  tiku.userData.jumpVelocity = Math.max(
+    tiku.userData.jumpVelocity || 0,
+    reducedMotion ? 2.8 : 4.8,
+  );
+  return true;
+}
 
+function restoreToyPulse(toy) {
+  if (!toy.userData.lightPulseActive) return;
 
+  const material = toy.children[0]?.material;
+  if (material) {
+    material.emissive.setHex(toy.userData.pulseOriginalEmissive);
+    material.emissiveIntensity = toy.userData.pulseOriginalIntensity;
+  }
 
+  delete toy.userData.lightPulseActive;
+  delete toy.userData.pulseOriginalEmissive;
+  delete toy.userData.pulseOriginalIntensity;
+}
 
+function endMikuPulse(api) {
+  if (!api.lightPulse) return;
 
-function makeToy(color, shape = "sphere") {
+  api.objects.forEach((object) => {
+    if (object.userData.kind === "toy") restoreToyPulse(object);
+  });
+  api.lightPulse.owner.userData.characterInteraction = null;
+  api.lightPulse = null;
+  api.pulseRing.visible = false;
+  api.pulseRing.material.opacity = 0;
+  api.pulseRing.scale.setScalar(1);
+}
 
+function startMikuPulse(api, miku, reducedMotion) {
+  const now = api.interactionTime;
+  if (
+    !isCooldownReady(
+      miku.userData.lastLightPulseAt,
+      now,
+      MIKU_PULSE_COOLDOWN,
+    )
+  ) {
+    return false;
+  }
 
+  const radiusSquared = TOY_PULSE_RADIUS * TOY_PULSE_RADIUS;
+  api.objects.forEach((object) => {
+    if (object.userData.kind !== "toy") return;
 
+    const dx = object.position.x - miku.position.x;
+    const dz = object.position.z - miku.position.z;
+    if (dx * dx + dz * dz > radiusSquared) return;
 
+    const material = object.children[0]?.material;
+    if (!material) return;
 
-
-
-  const group = new THREE.Group();
-
-
-
-
-
-
-
-  const material = new THREE.MeshStandardMaterial({
-
-
-
-
-
-
-
-    color,
-
-
-
-
-
-
-
-    roughness: 0.42,
-
-
-
-
-
-
-
-    metalness: 0.04,
-
-
-
-
-
-
-
+    object.userData.pulseOriginalEmissive = material.emissive.getHex();
+    object.userData.pulseOriginalIntensity = material.emissiveIntensity;
+    object.userData.lightPulseActive = true;
+    material.emissive.setHex(0xd9f27a);
+    material.emissiveIntensity = 0.35;
   });
 
-
-
-
-
-
-
-  material.userData.studioTint = true;
-
-
-
-
-
-
-
-  let geometry;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  if (shape === "box") geometry = new THREE.BoxGeometry(0.65, 0.65, 0.65);
-
-
-
-
-
-
-
-  else if (shape === "ring") geometry = new THREE.TorusGeometry(0.36, 0.12, 12, 28);
-
-
-
-
-
-
-
-  else geometry = new THREE.IcosahedronGeometry(0.43, 1);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const mesh = new THREE.Mesh(geometry, material);
-
-
-
-
-
-
-
-  mesh.castShadow = true;
-
-
-
-
-
-
-
-  mesh.receiveShadow = true;
-
-
-
-
-
-
-
-  group.add(mesh);
-
-
-
-
-
-
-
-  group.userData.kind = "toy";
-
-
-
-
-
-
-
-  return group;
-
-
-
-
-
-
-
+  const endsAt = now + TOY_PULSE_DURATION;
+  miku.userData.lastLightPulseAt = now;
+  miku.userData.characterInteraction = { type: "light-pulse" };
+  api.lightPulse = { owner: miku, startedAt: now, endsAt };
+  api.pulseRing.position.set(miku.position.x, 0.04, miku.position.z);
+  api.pulseRing.visible = true;
+  api.pulseRing.scale.setScalar(reducedMotion ? 1 : 0.72);
+  api.pulseRing.material.opacity = reducedMotion ? 0.28 : 0.42;
+  return true;
 }
 
+function cancelCharacterInteraction(api, character) {
+  character.userData.characterInteraction = null;
+  if (
+    character.userData.creatureId === "bot" &&
+    api.lightPulse?.owner === character
+  ) {
+    endMikuPulse(api);
+  }
+}
 
+function getObjectColor(object) {
+  let color = null;
+  object.traverse((child) => {
+    if (color || !child.isMesh) return;
 
+    const materials = Array.isArray(child.material)
+      ? child.material
+      : [child.material];
+    const tintMaterial = materials.find(
+      (material) => material?.userData?.studioTint,
+    );
+    if (tintMaterial) color = `#${tintMaterial.color.getHexString()}`;
+  });
+  return color;
+}
 
+function captureLivingWorld(api, preferences) {
+  const objects = api.objects.map((object) => {
+    const color = getObjectColor(object);
+    const position =
+      object.userData.kind === "creature"
+        ? {
+            x: object.userData.homeX,
+            y: 0,
+            z: object.userData.homeZ,
+          }
+        : {
+            x: object.position.x,
+            y: 0.4,
+            z: object.position.z,
+          };
 
+    if (object.userData.kind === "creature") {
+      const creature = CREATURES.find(
+        (item) => item.id === object.userData.creatureId,
+      );
+      return {
+        id: object.userData.worldId,
+        kind: "creature",
+        creatureId: creature.id,
+        name: creature.name,
+        modelType: creature.type,
+        color,
+        position,
+      };
+    }
 
+    return {
+      id: object.userData.worldId,
+      kind: "toy",
+      shape: object.userData.shape,
+      color,
+      scale: object.scale.x,
+      position,
+    };
+  });
 
-
-
-
-
-
-
-
+  return { ...preferences, objects };
+}
 
 function App() {
+  const [mode, setMode] = useState("world");
 
+  const [loadedWorld] = useState(loadLivingWorld);
 
-
-
-
-
-
-  // STAR_CATCHER_GAME_LAYER
-
-
-
-
-
-
-
-  const [gameStatus, setGameStatus] = useState("idle");
-
-
-
-
-
-
-
-  const [gameScore, setGameScore] = useState(0);
-
-
-
-
-
-
-
-  const [gameTime, setGameTime] = useState(60);
-
-
-
-
-
-
-
-  const gameRef = useRef({
-
-
-
-
-
-
-
-    active: false,
-
-
-
-
-
-
-
-    paused: false,
-
-
-
-
-
-
-
-    seconds: 60,
-
-
-
-
-
-
-
-    score: 0,
-
-
-
-
-
-
-
-    target: null
-
-
-
-
-
-
-
-  });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const mountRef = useRef(null);
-
-
-
-
-
-
-
-  const videoRef = useRef(null);
-
-
-
-
-
-
+  const [studioState, setStudioState] = useState(loadStudioCreations);
 
   const sceneApi = useRef(null);
 
+  const sceneReadyRef = useRef(false);
 
+  const saveTimer = useRef(null);
 
+  const worldPreferences = useRef(null);
 
-
-
+  const persistenceWritable = useRef(loadedWorld.canSave);
 
   const handTask = useRef(null);
 
-
-
-
-
-
-
   const cameraStream = useRef(null);
 
+  const cameraRequestId = useRef(0);
 
+  const cameraRequest = useRef(null);
 
-
-
-
+  const trackingRequestId = useRef(0);
 
   const trackingFrame = useRef(null);
 
-
-
-
-
-
-
   const pointerDrag = useRef(null);
 
-
-
-
-
-
+  const groundTap = useRef(null);
 
   const handDrag = useRef(null);
 
-
-
-
-
-
-
   const lastHandTime = useRef(0);
 
+  const handStreamRef = useRef({
+    primary: { visible: false, x: 0.5, y: 0.5, gesture: "none" },
+    secondary: { visible: false, x: 0.5, y: 0.5, gesture: "none" },
+    gestureSeq: 0,
+  });
 
+  const swipeHistoryRef = useRef([]);
 
+  const lastGroupCheerRef = useRef(0);
 
+  const mountRef = useRef(null);
 
+  const videoRef = useRef(null);
 
-
-
-
-
-
-
-
-
-
-  const [mode, setMode] = useState("world");
-
-
-
-
-
-
+  const progressSnapshot = useSyncExternalStore(
+    progressStore.subscribe,
+    progressStore.getSnapshot,
+  );
 
   const [cameraOn, setCameraOn] = useState(false);
 
-
-
-
-
-
-
   const [trackingOn, setTrackingOn] = useState(false);
-
-
-
-
-
-
 
   const [trackingLoading, setTrackingLoading] = useState(false);
 
-
-
-
-
-
-
   const [status, setStatus] = useState("Ready to play");
 
+  const [selected, setSelected] = useState(loadedWorld.world.selected);
 
-
-
-
-
-
-  const [selected, setSelected] = useState("blob");
-
-
-
-
-
-
-
-  const [activeTool, setActiveTool] = useState("creatures");
-
-
-
-
-
-
+  const [activePanel, setActivePanel] = useState(null);
 
   const [message, setMessage] = useState("Your little world is waiting.");
 
-
-
-
-
-
-
-  const [objectCount, setObjectCount] = useState(3);
-
-
-
-
-
-
+  const [objectCount, setObjectCount] = useState(
+    loadedWorld.world.objects.length,
+  );
 
   const [handSeen, setHandSeen] = useState(false);
 
+  const [activeGesture, setActiveGesture] = useState({
+    gesture: "none",
+    hands: 0,
+  });
 
+  const [studioColor, setStudioColor] = useState(
+    loadedWorld.world.studioColor,
+  );
 
+  const [studioScale, setStudioScale] = useState(loadedWorld.world.studioScale);
 
+  const [environment, setEnvironment] = useState(loadedWorld.world.environment);
 
+  const [characterAppearances, setCharacterAppearances] = useState(
+    () => loadedWorld.world.characterAppearances ?? {},
+  );
 
+  const [activeStudioCreationId, setActiveStudioCreationId] = useState(null);
 
-  const [studioColor, setStudioColor] = useState("#91d8bd");
+  const [experience, setExperience] = useState(getExperienceFromHash);
 
+  const experienceRef = useRef(experience);
+  experienceRef.current = experience;
 
+  const [sceneReady, setSceneReady] = useState(false);
 
+  const [persistenceNotice, setPersistenceNotice] = useState(
+    loadedWorld.notice,
+  );
 
+  worldPreferences.current = {
+    environment,
+    selected,
+    studioColor,
+    studioScale,
+    characterAppearances,
+  };
 
+  const flushWorldSave = useCallback(() => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
 
-
-  const [studioScale, setStudioScale] = useState(1);
-
-
-
-
-
-
-
-  const [environment, setEnvironment] = useState("meadow");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const updateStatus = useCallback((value) => {
-
-
-
-
-
-
-
-    setStatus((old) => old === value ? old : value);
-
-
-
-
-
-
-
-  }, []);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const addCreature = useCallback((id) => {
-
-
-
-
-
-
+    if (!persistenceWritable.current || !sceneReadyRef.current) return;
 
     const api = sceneApi.current;
+    if (!api) return;
 
+    [pointerDrag.current?.target, handDrag.current?.target].forEach((object) => {
+      if (object?.userData.kind === "creature") {
+        object.userData.homeX = object.position.x;
+        object.userData.homeZ = object.position.z;
+      }
+    });
 
+    const result = saveLivingWorld(
+      captureLivingWorld(api, worldPreferences.current),
+    );
+    setPersistenceNotice(result.saved ? null : result.error);
+  }, []);
 
+  const queueWorldSave = useCallback(() => {
+    if (!persistenceWritable.current || !sceneReadyRef.current) return;
 
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      flushWorldSave();
+    }, 250);
+  }, [flushWorldSave]);
 
+  useEffect(() => {
+    window.addEventListener("pagehide", flushWorldSave);
+    return () => {
+      window.removeEventListener("pagehide", flushWorldSave);
+      flushWorldSave();
+    };
+  }, [flushWorldSave]);
 
+  useEffect(() => {
+    const syncExperience = () => setExperience(getExperienceFromHash());
+    const initialRoute = window.location.hash.slice(1);
+
+    if (
+      !EXPERIENCE_IDS.includes(initialRoute) &&
+      initialRoute !== "playground"
+    ) {
+      window.history.replaceState(null, "", "#home");
+    }
+
+    window.addEventListener("hashchange", syncExperience);
+    return () => window.removeEventListener("hashchange", syncExperience);
+  }, []);
+
+  const navigateExperience = useCallback((nextExperience) => {
+    if (!EXPERIENCE_IDS.includes(nextExperience)) return;
+
+    if (window.location.hash === `#${nextExperience}`) {
+      setExperience(nextExperience);
+    } else {
+      window.location.hash = nextExperience;
+    }
+  }, []);
+
+  const updateStatus = useCallback((value) => {
+    setStatus((old) => (old === value ? old : value));
+  }, []);
+
+  const addCreature = useCallback((id) => {
+    const api = sceneApi.current;
 
     if (!api) return;
 
-
-
-
-
-
+    if (api.objects.length >= MAX_FIELD_OBJECTS) {
+      setMessage("The field is full. Clear a little space to add more.");
+      return;
+    }
 
     const creature = CREATURES.find((item) => item.id === id) || CREATURES[0];
-
-
-
-
-
-
-
-    const group = makeCreature(creature.type, creature.color);
-
-
-
-
-
-
-
     const index = api.objects.length;
-
-
-
-
-
-
-
-    group.position.set(((index % 5) - 2) * 1.35, 0, -Math.floor(index / 5) * 1.1);
-
-
-
-
-
-
-
-    group.userData.phase = Math.random() * Math.PI * 2;
-
-
-
-
-
-
-
-    group.userData.name = creature.name;
-
-
-
-
-
-
-
-    group.userData.creatureId = id;
-
-
-
-
-
-
-
-    group.userData.homeX = group.position.x;
-
-
-
-
-
-
-
-    group.userData.homeZ = group.position.z;
-
-
-
-
-
-
-
-    group.userData.jumpVelocity = 0;
-
-
-
-
-
-
-
-    group.userData.jumpHeight = 0;
-
-
-
-
-
-
-
-    group.userData.reactionUntil = 0;
-
-
-
-
-
-
+    const savedAppearance =
+      worldPreferences.current.characterAppearances?.[creature.id];
+    const worldObject = {
+      id: createLivingWorldObjectId("resident"),
+      kind: "creature",
+      creatureId: creature.id,
+      name: creature.name,
+      modelType: creature.type,
+      color:
+        savedAppearance?.color ||
+        `#${creature.color.toString(16).padStart(6, "0")}`,
+      position: {
+        x: ((index % 5) - 1) * 1.35,
+        y: 0,
+        z: Math.max(-3.5, -Math.floor(index / 5) * 1.1),
+      },
+    };
+    const group = createSceneObject(
+      worldObject,
+      false,
+      worldPreferences.current.characterAppearances,
+    );
 
     api.scene.add(group);
 
-
-
-
-
-
-
     api.objects.push(group);
 
-
-
-
-
-
-
     setObjectCount(api.objects.length);
-
-
-
-
-
-
 
     setSelected(id);
 
-
-
-
-
-
-
     setMessage(`${creature.name} joined your world!`);
-
-
-
-
-
-
-
-  }, []);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    queueWorldSave();
+  }, [queueWorldSave]);
 
   const addToy = useCallback((shape) => {
-
-
-
-
-
-
-
     const api = sceneApi.current;
-
-
-
-
-
-
 
     if (!api) return;
 
-
-
-
-
-
-
-    const colors = [0xf3a88e, 0x91b9e7, 0xe7c67e, 0xb6a0e0];
-
-
-
-
-
-
-
-    const toy = makeToy(colors[api.objects.length % colors.length], shape);
-
-
-
-
-
-
-
-    toy.position.set((Math.random() - 0.5) * 4.8, 0.45, (Math.random() - 0.5) * 2.8);
-
-
-
-
-
-
-
-    toy.userData.phase = Math.random() * 5;
-
-
-
-
-
-
-
-    toy.userData.vx = (Math.random() - 0.5) * 1.8;
-
-
-
-
-
-
-
-    toy.userData.vy = 1.4 + Math.random() * 1.2;
-
-
-
-
-
-
-
-    toy.userData.vz = (Math.random() - 0.5) * 1.8;
-
-
-
-
-
-
-
-    toy.userData.bounce = 0.58;
-
-
-
-
-
-
-
-    toy.userData.radius = shape === "ring" ? 0.42 : 0.38;
-
-
-
-
-
-
-
-    toy.userData.reactionUntil = 0;
-
-
-
-
-
-
+    if (api.objects.length >= MAX_FIELD_OBJECTS) {
+      setMessage("The field is full. Clear a little space to add more.");
+      return;
+    }
+
+    const toy = createSceneObject(
+      {
+        id: createLivingWorldObjectId("toy"),
+        kind: "toy",
+        shape,
+        color: worldPreferences.current.studioColor,
+        scale: worldPreferences.current.studioScale,
+        position: {
+          x: (Math.random() - 0.5) * 4.8,
+          y: 0.4,
+          z: (Math.random() - 0.5) * 2.8,
+        },
+      },
+      true,
+    );
 
     api.scene.add(toy);
 
-
-
-
-
-
-
     api.objects.push(toy);
-
-
-
-
-
-
 
     setObjectCount(api.objects.length);
 
-
-
-
-
-
-
     setMessage("A new plaything appeared.");
+    queueWorldSave();
+  }, [queueWorldSave]);
 
-
-
-
-
-
-
-  }, []);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const clearPlayground = useCallback(() => {
-
-
-
-
-
-
-
+  const resetLivingWorld = useCallback(() => {
     const api = sceneApi.current;
-
-
-
-
-
-
 
     if (!api) return;
 
-
-
-
-
-
+    if (
+      !window.confirm(
+        "Reset the Living World? This removes its characters and toys and restores the default environment. This cannot be undone.",
+      )
+    ) {
+      return;
+    }
 
     pointerDrag.current = null;
 
-
-
-
-
-
+    groundTap.current = null;
 
     handDrag.current = null;
 
-
-
-
-
-
+    endMikuPulse(api);
 
     if (api.selectionHalo) api.selectionHalo.visible = false;
 
-
-
-
-
-
-
-    api.objects.forEach((object) => api.scene.remove(object));
-
-
-
-
-
-
+    api.objects.forEach((object) => {
+      api.scene.remove(object);
+      disposeObjectResources(object);
+    });
 
     api.objects.length = 0;
 
+    const defaults = createDefaultLivingWorld();
+    defaults.objects.forEach((worldObject) => {
+      const object = createSceneObject(worldObject);
+      api.scene.add(object);
+      api.objects.push(object);
+    });
 
+    setEnvironment(defaults.environment);
+    setSelected(defaults.selected);
+    setStudioColor(defaults.studioColor);
+    setStudioScale(defaults.studioScale);
+    setCharacterAppearances({});
+    setObjectCount(api.objects.length);
+    setMessage("The Living World has been reset to its defaults.");
+    setPersistenceNotice(null);
+    persistenceWritable.current = true;
+    queueWorldSave();
+  }, [queueWorldSave]);
 
+  const persistStudioCreations = useCallback((creations) => {
+    let notice = studioState.notice;
+    if (studioState.canSave) {
+      const result = saveStudioCreations(creations);
+      notice = result.saved ? null : result.error;
+    }
 
+    setStudioState({
+      creations,
+      canSave: studioState.canSave,
+      notice,
+    });
+    return notice === null;
+  }, [studioState.canSave, studioState.notice]);
 
+  const saveStudioCreation = (draft) => {
+    if (studioState.creations.length >= MAX_STUDIO_CREATIONS) {
+      const msg =
+        "The Studio is full. Remove a saved creation before adding another.";
+      setMessage(msg);
+      return { saved: false, message: msg };
+    }
 
+    const creation = {
+      id: createStudioCreationId(),
+      creatureId: draft?.creatureId ?? selected,
+      color: (draft?.color ?? studioColor).toLowerCase(),
+      scale: draft?.scale ?? studioScale,
+      environment: draft?.environment ?? environment,
+      finish: draft?.finish ?? "satin",
+      accessory: draft?.accessory ?? "none",
+      effect: draft?.effect ?? "halo",
+      idleStyle: draft?.idleStyle ?? "gentle",
+      characterScale: clampCharacterScale(draft?.characterScale ?? 1),
+    };
+    const saved = persistStudioCreations([
+      ...studioState.creations,
+      creation,
+    ]);
+    setActiveStudioCreationId(creation.id);
+    const name =
+      CREATURES.find((item) => item.id === creation.creatureId)?.name ??
+      chosen.name;
+    const msg = saved
+      ? `${name}'s creation was saved.`
+      : "The creation is available this visit, but could not be saved.";
+    setMessage(msg);
+    return { saved, message: msg };
+  };
 
-    setObjectCount(0);
+  const updateStudioCreation = (draft) => {
+    if (!activeStudioCreationId) return { saved: false, message: "" };
 
+    const creation = {
+      id: activeStudioCreationId,
+      creatureId: draft?.creatureId ?? selected,
+      color: (draft?.color ?? studioColor).toLowerCase(),
+      scale: draft?.scale ?? studioScale,
+      environment: draft?.environment ?? environment,
+      finish: draft?.finish ?? "satin",
+      accessory: draft?.accessory ?? "none",
+      effect: draft?.effect ?? "halo",
+      idleStyle: draft?.idleStyle ?? "gentle",
+      characterScale: clampCharacterScale(draft?.characterScale ?? 1),
+    };
+    const saved = persistStudioCreations(
+      upsertStudioCreation(studioState.creations, creation),
+    );
+    const name =
+      CREATURES.find((item) => item.id === creation.creatureId)?.name ??
+      chosen.name;
+    const msg = saved
+      ? `${name}'s creation was updated.`
+      : "The changes are available this visit, but could not be saved.";
+    setMessage(msg);
+    return { saved, message: msg };
+  };
 
+  const applyStudioToWorld = useCallback(
+    (draft) => {
+      const targetCreatureId = draft?.creatureId ?? selected;
+      const targetEnv = ENVIRONMENTS[draft?.environment]
+        ? draft.environment
+        : environment;
+      const targetColor = (draft?.color ?? studioColor).toLowerCase();
+      const targetFinish = draft?.finish || "satin";
+      const targetAccessory = draft?.accessory || "none";
+      const targetIdle = draft?.idleStyle || "gentle";
+      const targetCharScale = clampCharacterScale(draft?.characterScale ?? 1);
+      const targetToyScale =
+        typeof draft?.scale === "number" ? draft.scale : studioScale;
 
+      const appearance = {
+        color: targetColor,
+        finish: targetFinish,
+        accessory: targetAccessory,
+        idleStyle: targetIdle,
+        characterScale: targetCharScale,
+      };
 
+      setEnvironment(targetEnv);
+      setSelected(targetCreatureId);
+      setStudioColor(targetColor);
+      setStudioScale(targetToyScale);
+      setCharacterAppearances((prev) => ({
+        ...prev,
+        [targetCreatureId]: appearance,
+      }));
 
+      const api = sceneApi.current;
+      if (api) {
+        api.objects.forEach((object) => {
+          if (
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === targetCreatureId
+          ) {
+            applyCharacterAppearanceToMesh(object, {
+              color: targetColor,
+              finish: targetFinish,
+              characterScale: targetCharScale,
+            });
+            mountCharacterAccessory(object, targetCreatureId, targetAccessory);
+            object.userData.baseScale = targetCharScale;
+            object.userData.idleStyle = targetIdle;
+          }
+        });
+      }
 
+      const name =
+        CREATURES.find((item) => item.id === targetCreatureId)?.name ??
+        CREATURES[0].name;
+      const envName = ENVIRONMENTS[targetEnv]?.name ?? "Meadow";
+      const msg = `${name} and ${envName} applied to Living World.`;
+      setMessage(msg);
+      queueWorldSave();
+      return { saved: true, message: msg };
+    },
+    [environment, queueWorldSave, selected, studioColor, studioScale],
+  );
 
-    setMessage("A fresh canvas. Make something wonderful.");
+  const openStudioCreation = (creationId) => {
+    const creation = restoreStudioCreation(
+      studioState.creations,
+      creationId,
+    );
+    if (!creation) {
+      setMessage("That Studio creation is no longer available.");
+      return;
+    }
 
+    // Keep Studio isolated: do NOT mutate Living World selected/color/scale/environment.
+    setActiveStudioCreationId(creation.id);
+    const creature = CREATURES.find(
+      (item) => item.id === creation.creatureId,
+    );
+    if (creature) {
+      setMessage(`${creature.name}'s creation is open for editing.`);
+    }
+  };
 
+  const clearActiveStudioCreation = () => {
+    setActiveStudioCreationId(null);
+  };
 
-
-
-
-
-  }, []);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  const deleteStudioCreation = (creationId) => {
+    const creations = removeStudioCreation(
+      studioState.creations,
+      creationId,
+    );
+    const saved = persistStudioCreations(creations);
+    if (activeStudioCreationId === creationId) {
+      setActiveStudioCreationId(null);
+    }
+    setMessage(
+      saved
+        ? "Studio creation removed."
+        : "Creation removed for this visit, but the change could not be saved.",
+    );
+  };
 
   useEffect(() => {
-
-
-
-
-
-
-
     const host = mountRef.current;
-
-
-
-
-
-
 
     if (!host) return;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    const initialPreset =
+      ENVIRONMENTS[loadedWorld.world.environment] || ENVIRONMENTS.meadow;
     const scene = new THREE.Scene();
 
+    scene.background = new THREE.Color(initialPreset.background);
 
+    const camera = new THREE.PerspectiveCamera(
+      40,
+      host.clientWidth / host.clientHeight,
+      0.1,
+      100,
+    );
 
+    camera.position.set(0, 4.8, 8.4);
 
-
-
-
-    scene.background = mode === "world" ? new THREE.Color(0xe8f1e9) : null;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const camera = new THREE.PerspectiveCamera(42, host.clientWidth / host.clientHeight, 0.1, 100);
-
-
-
-
-
-
-
-    camera.position.set(0, 5.5, 10.5);
-
-
-
-
-
-
-
-    camera.lookAt(0, 0.8, 0);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    camera.lookAt(0, 0.82, 0);
 
     let renderer;
 
-
-
-
-
-
-
     try {
-
-
-
-
-
-
-
       renderer = new THREE.WebGLRenderer({
-
-
-
-
-
-
-
         antialias: window.devicePixelRatio < 2,
-
-
-
-
-
-
 
         alpha: true,
 
-
-
-
-
-
-
         powerPreference: "low-power",
-
-
-
-
-
-
-
       });
-
-
-
-
-
-
-
     } catch (error) {
-
-
-
-
-
-
-
       updateStatus("WebGL is unavailable in this browser");
 
-
-
-
-
-
-
       return;
-
-
-
-
-
-
-
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 
-
-
-
-
-
-
     renderer.setSize(host.clientWidth, host.clientHeight);
-
-
-
-
-
-
 
     renderer.shadowMap.enabled = true;
 
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
+    renderer.setClearColor(initialPreset.background, 1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
 
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.34;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
-
-
-
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-
-
-
-
-
-
-    renderer.setClearColor(0xe8f1e9, mode === "world" ? 1 : 0);
-
-
-
-
-
-
+    renderer.domElement.setAttribute(
+      "aria-label",
+      "Interactive 3D playground. Drag creatures and toys to move them.",
+    );
 
     host.appendChild(renderer.domElement);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const ambient = new THREE.HemisphereLight(0xffffff, 0x9aaf9d, 2.0);
-
-
-
-
-
-
-
-    scene.add(ambient);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-
-
-
-
-
-
-
-    sun.position.set(-4, 8, 6);
-
-
-
-
-
-
-
-    sun.castShadow = true;
-
-
-
-
-
-
-
-    sun.shadow.mapSize.set(1024, 1024);
-
-
-
-
-
-
-
-    scene.add(sun);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const floor = new THREE.Mesh(
-
-
-
-
-
-
-
-      new THREE.PlaneGeometry(40, 40),
-
-
-
-
-
-
-
-      new THREE.MeshStandardMaterial({
-
-
-
-
-
-
-
-        color: mode === "world" ? 0xdce9df : 0xffffff,
-
-
-
-
-
-
-
-        roughness: 0.9,
-
-
-
-
-
-
-
-        transparent: mode === "camera",
-
-
-
-
-
-
-
-        opacity: mode === "camera" ? 0.14 : 1,
-
-
-
-
-
-
-
-      })
-
-
-
-
-
-
-
-    );
-
-
-
-
-
-
-
-    floor.rotation.x = -Math.PI / 2;
-
-
-
-
-
-
-
-    floor.position.y = -0.02;
-
-
-
-
-
-
-
-    floor.receiveShadow = true;
-
-
-
-
-
-
-
-    scene.add(floor);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const grid = new THREE.GridHelper(24, 24, 0xb4cbbb, 0xc9d9ce);
-
-
-
-
-
-
-
-    grid.position.y = 0;
-
-
-
-
-
-
-
-    if (mode === "camera") {
-
-
-
-
-
-
-
-      grid.material.transparent = true;
-
-
-
-
-
-
-
-      grid.material.opacity = 0.22;
-
-
-
-
-
-
-
-    }
-
-
-
-
-
-
-
-    scene.add(grid);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    const field = createFieldEnvironment(scene, initialPreset);
+    const { floor } = field;
 
     const handCursor = new THREE.Group();
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const cursorRing = new THREE.Mesh(
-
-
-
-
-
-
-
       new THREE.TorusGeometry(0.24, 0.025, 8, 40),
 
-
-
-
-
-
-
       new THREE.MeshBasicMaterial({
-
-
-
-
-
-
-
-        color: 0x65e6bd,
-
-
-
-
-
-
+        color: 0xd9f27a,
 
         transparent: true,
 
-
-
-
-
-
-
         opacity: 0.95,
 
-
-
-
-
-
-
         depthWrite: false,
-
-
-
-
-
-
-
-      })
-
-
-
-
-
-
-
+      }),
     );
-
-
-
-
-
-
 
     cursorRing.rotation.x = -Math.PI / 2;
 
-
-
-
-
-
-
     cursorRing.position.y = 0.035;
-
-
-
-
-
-
 
     handCursor.add(cursorRing);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const cursorDot = new THREE.Mesh(
-
-
-
-
-
-
-
       new THREE.SphereGeometry(0.055, 12, 8),
 
-
-
-
-
-
-
       new THREE.MeshBasicMaterial({
-
-
-
-
-
-
-
         color: 0xffffff,
-
-
-
-
-
-
 
         transparent: true,
 
-
-
-
-
-
-
         opacity: 0.95,
-
-
-
-
-
-
-
-      })
-
-
-
-
-
-
-
+      }),
     );
-
-
-
-
-
-
 
     cursorDot.position.y = 0.055;
 
-
-
-
-
-
-
     handCursor.add(cursorDot);
-
-
-
-
-
-
 
     handCursor.visible = false;
 
-
-
-
-
-
-
     scene.add(handCursor);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const selectionHalo = new THREE.Mesh(
-
-
-
-
-
-
-
       new THREE.TorusGeometry(1, 0.025, 8, 48),
 
-
-
-
-
-
-
       new THREE.MeshBasicMaterial({
-
-
-
-
-
-
-
-        color: 0xffbd68,
-
-
-
-
-
-
+        color: 0xd9f27a,
 
         transparent: true,
 
-
-
-
-
-
-
-        opacity: 0.9,
-
-
-
-
-
-
+        opacity: 0.72,
 
         depthWrite: false,
-
-
-
-
-
-
-
-      })
-
-
-
-
-
-
-
+      }),
     );
-
-
-
-
-
-
 
     selectionHalo.rotation.x = -Math.PI / 2;
 
-
-
-
-
-
-
     selectionHalo.position.y = 0.025;
-
-
-
-
-
-
 
     selectionHalo.visible = false;
 
-
-
-
-
-
-
     scene.add(selectionHalo);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+    const pulseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(TOY_PULSE_RADIUS, 0.025, 8, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0xd9f27a,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    );
+    pulseRing.rotation.x = -Math.PI / 2;
+    pulseRing.position.y = 0.04;
+    pulseRing.visible = false;
+    scene.add(pulseRing);
 
     const objects = [];
 
-
-
-
-
-
-
     const api = {
+      scene,
+      camera,
+      renderer,
+      objects,
+      host,
+      floor,
+      field,
 
-
-
-
-
-
-
-      scene, camera, renderer, objects, host, floor, grid,
-
-
-
-
-
-
-
-      handCursor, cursorRing, selectionHalo,
-
-
-
-
-
-
-
+      handCursor,
+      cursorRing,
+      selectionHalo,
+      pulseRing,
+      handWorldPosition: null,
+      interactionTime: 0,
+      lightPulse: null,
     };
 
+    loadedWorld.world.objects.forEach((worldObject) => {
+      const object = createSceneObject(
+        worldObject,
+        false,
+        loadedWorld.world.characterAppearances,
+      );
+      scene.add(object);
+      objects.push(object);
+    });
 
-
-
-
-
-
+    api.selectedCreatureId = loadedWorld.world.selected;
     sceneApi.current = api;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    sceneReadyRef.current = true;
+    setSceneReady(true);
+    setObjectCount(objects.length);
 
     const raycaster = new THREE.Raycaster();
 
-
-
-
-
-
-
     const pointer = new THREE.Vector2();
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const hitObject = (event) => {
-
-
-
-
-
-
-
+    const updatePointerRay = (event) => {
       const rect = renderer.domElement.getBoundingClientRect();
-
-
-
-
-
-
 
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
 
-
-
-
-
-
-
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
-
-
-
-
-
-
       raycaster.setFromCamera(pointer, camera);
+    };
 
-
-
-
-
-
-
+    const hitObject = (event) => {
+      updatePointerRay(event);
       const hits = raycaster.intersectObjects(objects, true);
-
-
-
-
-
-
 
       if (!hits.length) return null;
 
-
-
-
-
-
-
       let target = hits[0].object;
-
-
-
-
-
-
 
       while (target.parent && !objects.includes(target)) target = target.parent;
 
-
-
-
-
-
-
       return objects.includes(target) ? target : null;
-
-
-
-
-
-
-
     };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-
-
-
-
-
-
     const intersection = new THREE.Vector3();
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const onPointerDown = (event) => {
+      if (experienceRef.current !== "world") return;
 
+      updatePointerRay(event);
 
+      if (field.discoveryOrbs?.length) {
+        const orbHits = raycaster.intersectObjects(
+          field.discoveryOrbs.map((o) => o.crystal),
+          false,
+        );
+        if (orbHits.length) {
+          const hitId = orbHits[0].object.userData?.discoveryOrbId;
+          const orb = field.discoveryOrbs.find((o) => o.id === hitId);
+          if (orb) {
+            event.preventDefault();
+            orb.pulse = 1;
+            playChime(523.25 + field.discoveryOrbs.indexOf(orb) * 65);
+            const focus = findCreature(api, api.selectedCreatureId);
+            if (focus) {
+              focus.userData.reactionUntil = performance.now() + 900;
+              focus.userData.jumpVelocity = Math.max(focus.userData.jumpVelocity || 0, 3.6);
+            }
+            setMessage("Discovery crystal chimed!");
+            return;
+          }
+        }
+      }
 
-
-
-
+      if (field.chimePad) {
+        const padHits = raycaster.intersectObject(field.chimePad.base, false);
+        if (padHits.length) {
+          event.preventDefault();
+          field.chimePad.pulse = 1;
+          playCelebration();
+          objects.forEach((obj) => {
+            if (obj.userData.kind === "creature") {
+              obj.userData.reactionUntil = performance.now() + 950;
+              obj.userData.jumpVelocity = Math.max(obj.userData.jumpVelocity || 0, 3.9);
+            }
+          });
+          setMessage("The meadow chime pad sang — everyone cheered!");
+          return;
+        }
+      }
 
       const target = hitObject(event);
 
+      if (!target) {
+        if (
+          worldPreferences.current?.selected === "blob" &&
+          raycaster.ray.intersectPlane(plane, intersection)
+        ) {
+          event.preventDefault();
+          renderer.domElement.setPointerCapture?.(event.pointerId);
+          groundTap.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            x: intersection.x,
+            z: intersection.z,
+            moved: false,
+          };
+        }
+        return;
+      }
 
-
-
-
-
-
-      if (!target) return;
-
-
-
-
-
-
-
+      groundTap.current = null;
       event.preventDefault();
-
-
-
-
-
-
 
       renderer.domElement.setPointerCapture?.(event.pointerId);
 
-
-
-
-
-
-
-      pointerDrag.current = { target, pointerId: event.pointerId };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+      pointerDrag.current = {
+        target,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+      };
+      renderer.domElement.style.cursor = "grabbing";
 
       target.userData.reactionUntil = performance.now() + 900;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       if (target.userData.kind === "creature") {
-
-
-
-
-
-
-
+        if (target.userData.creatureId !== "bot") {
+          cancelCharacterInteraction(api, target);
+        }
+        setSelected(target.userData.creatureId);
         target.userData.jumpVelocity =
-
-
-
-
-
-
-
           target.userData.creatureId === "bunny" ? 4.8 : 3.7;
-
-
-
-
-
-
-
+        playBounce();
       } else {
-
-
-
-
-
-
-
         target.userData.vy = Math.max(target.userData.vy || 0, 2.8);
-
-
-
-
-
-
-
+        playBounce();
       }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       setMessage(
-
-
-
-
-
-
-
         target.userData.kind === "creature"
-
-
-
-
-
-
-
           ? `${target.userData.name} is excited!`
-
-
-
-
-
-
-
-          : "Toy grabbed! Move it around."
-
-
-
-
-
-
-
+          : "Toy grabbed! Move it around.",
       );
-
-
-
-
-
-
-
     };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const onPointerMove = (event) => {
+      if (!pointerDrag.current) {
+        const tap = groundTap.current;
+        if (tap?.pointerId === event.pointerId && !tap.moved) {
+          tap.moved =
+            Math.hypot(event.clientX - tap.startX, event.clientY - tap.startY) >
+            8;
+        }
+        renderer.domElement.style.cursor = hitObject(event) ? "grab" : "default";
+        return;
+      }
 
-
-
-
-
-
-
-      if (!pointerDrag.current) return;
-
-
-
-
-
-
+      const drag = pointerDrag.current;
+      if (drag.pointerId !== event.pointerId) return;
+      if (!drag.moved) {
+        drag.moved =
+          Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >
+          8;
+        if (
+          drag.moved &&
+          drag.target.userData.kind === "creature" &&
+          drag.target.userData.creatureId === "bot"
+        ) {
+          cancelCharacterInteraction(api, drag.target);
+        }
+      }
 
       const rect = renderer.domElement.getBoundingClientRect();
 
-
-
-
-
-
-
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-
-
-
-
-
-
 
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
-
-
-
-
-
-
       raycaster.setFromCamera(pointer, camera);
 
-
-
-
-
-
-
       if (raycaster.ray.intersectPlane(plane, intersection)) {
+        drag.target.position.x = THREE.MathUtils.clamp(
+          intersection.x,
+          -5,
+          5,
+        );
 
-
-
-
-
-
-
-        pointerDrag.current.target.position.x = THREE.MathUtils.clamp(intersection.x, -5, 5);
-
-
-
-
-
-
-
-        pointerDrag.current.target.position.z = THREE.MathUtils.clamp(intersection.z, -3.5, 3.5);
-
-
-
-
-
-
-
+        drag.target.position.z = THREE.MathUtils.clamp(
+          intersection.z,
+          -3.5,
+          3.5,
+        );
       }
-
-
-
-
-
-
-
     };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const onPointerUp = () => {
-
-
-
-
-
-
-
-      if (pointerDrag.current) {
-
-
-
-
-
-
-
-        pointerDrag.current = null;
-
-
-
-
-
-
-
-        setMessage("Perfect. Keep creating!");
-
-
-
-
-
-
-
+    const onPointerUp = (event) => {
+      const tap = groundTap.current;
+      if (tap?.pointerId === event.pointerId) {
+        groundTap.current = null;
+        if (
+          experienceRef.current === "world" &&
+          event.type === "pointerup" &&
+          !tap.moved &&
+          worldPreferences.current?.selected === "blob" &&
+          startCuriousDrift(api, tap.x, tap.z)
+        ) {
+          setMessage("Piku follows your curiosity.");
+        }
       }
 
+      const drag = pointerDrag.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
 
+      const { target, moved } = drag;
+      if (target.userData.kind === "creature") {
+        target.userData.homeX = target.position.x;
+        target.userData.homeZ = target.position.z;
+      }
+      pointerDrag.current = null;
+      renderer.domElement.style.cursor = "grab";
 
-
-
-
-
+      setMessage("Perfect. Keep creating!");
+      if (event.type === "pointerup" && experienceRef.current === "world") {
+        if (
+          target.userData.kind === "creature" &&
+          target.userData.creatureId === "bot" &&
+          !moved &&
+          startMikuPulse(api, target, reducedMotion.matches)
+        ) {
+          setMessage("Miku sends a soft light pulse.");
+        } else if (
+          target.userData.kind === "toy" &&
+          moved &&
+          startTikuHop(api, reducedMotion.matches)
+        ) {
+          setMessage("Tiku hops over to nudge the nearest plaything.");
+        }
+      }
+      queueWorldSave();
     };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
 
-
-
-
-
-
-
     renderer.domElement.addEventListener("pointermove", onPointerMove);
-
-
-
-
-
-
 
     renderer.domElement.addEventListener("pointerup", onPointerUp);
 
-
-
-
-
-
-
     renderer.domElement.addEventListener("pointercancel", onPointerUp);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     const resize = () => {
-
-
-
-
-
-
-
       const width = host.clientWidth;
-
-
-
-
-
-
 
       const height = host.clientHeight;
 
-
-
-
-
-
-
       if (!width || !height) return;
-
-
-
-
-
-
 
       camera.aspect = width / height;
 
-
-
-
-
-
-
       camera.updateProjectionMatrix();
 
-
-
-
-
-
-
       renderer.setSize(width, height);
-
-
-
-
-
-
-
     };
 
-
-
-
-
-
-
-    window.addEventListener("resize", resize);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    let resizeObserver;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(host);
+    } else {
+      window.addEventListener("resize", resize);
+    }
 
     let animationId;
 
+    const timer = new THREE.Timer();
 
+    timer.connect(document);
 
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    );
+    api.reducedMotion = reducedMotion;
 
+    const currentLookTarget = new THREE.Vector3(0, 0.82, 0);
+    const desiredCamPos = new THREE.Vector3(0, 4.8, 8.4);
+    const desiredLookAt = new THREE.Vector3(0, 0.82, 0);
 
-
-
-    const clock = new THREE.Clock();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const animate = () => {
-
-
-
-
-
-
-
+    const animate = (timestamp) => {
       animationId = requestAnimationFrame(animate);
 
+      timer.update(timestamp);
 
+      const delta = Math.min(timer.getDelta(), 0.035);
 
-
-
-
-
-
-
-
-
-
-
-
-
-      const delta = Math.min(clock.getDelta(), 0.035);
-
-
-
-
-
-
-
-      const elapsed = clock.elapsedTime;
-
-
-
-
-
-
+      const elapsed = timer.getElapsed();
 
       const now = performance.now();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      if (handDrag.current?.target) {
-
-
-
-
-
-
-
-        const target = handDrag.current.target;
-
-
-
-
-
-
-
-        selectionHalo.visible = true;
-
-
-
-
-
-
-
-        selectionHalo.position.x = target.position.x;
-
-
-
-
-
-
-
-        selectionHalo.position.z = target.position.z;
-
-
-
-
-
-
-
-        selectionHalo.position.y = 0.025;
-
-
-
-
-
-
-
-      } else {
-
-
-
-
-
-
-
-        selectionHalo.visible = false;
-
-
-
-
-
-
-
+      const motionScale = getMotionScale(reducedMotion.matches);
+      const worldActive = experienceRef.current === "world";
+      if (worldActive) api.interactionTime += delta;
+
+      if (worldActive && api.lightPulse) {
+        api.pulseRing.position.x = api.lightPulse.owner.position.x;
+        api.pulseRing.position.z = api.lightPulse.owner.position.z;
+        if (api.interactionTime >= api.lightPulse.endsAt) {
+          endMikuPulse(api);
+        } else if (!reducedMotion.matches) {
+          const progress =
+            (api.interactionTime - api.lightPulse.startedAt) /
+            TOY_PULSE_DURATION;
+          api.pulseRing.scale.setScalar(0.72 + progress * 0.28);
+          api.pulseRing.material.opacity = 0.42 * (1 - progress);
+        }
       }
 
+      const focusedObject =
+        handDrag.current?.target ||
+        objects.find(
+          (object) =>
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === api.selectedCreatureId,
+        );
+      if (focusedObject) {
+        selectionHalo.visible = true;
 
+        selectionHalo.position.x = focusedObject.position.x;
 
+        selectionHalo.position.z = focusedObject.position.z;
 
+        selectionHalo.position.y = 0.025;
+      } else {
+        selectionHalo.visible = false;
+      }
 
+      if (!reducedMotion.matches) {
+        field.plants.forEach(({ object, phase, amplitude }) => {
+          object.rotation.z = Math.sin(elapsed * 0.55 + phase) * amplitude;
+        });
 
+        const positions = field.pollen.geometry.getAttribute("position");
+        const basePositions = field.pollen.userData.basePositions;
+        const phases = field.pollen.userData.phases;
+        for (let index = 0; index < phases.length; index += 1) {
+          const offset = index * 3;
+          positions.array[offset] =
+            basePositions[offset] + Math.sin(elapsed * 0.22 + phases[index]) * 0.12;
+          positions.array[offset + 1] =
+            basePositions[offset + 1] +
+            Math.sin(elapsed * 0.68 + phases[index]) * 0.18;
+        }
+        positions.needsUpdate = true;
 
+        if (field.fireflies) {
+          const ffPos = field.fireflies.geometry.getAttribute("position");
+          const ffBase = field.fireflies.userData.basePositions;
+          const ffPhases = field.fireflies.userData.phases;
+          for (let i = 0; i < ffPhases.length; i += 1) {
+            const off = i * 3;
+            ffPos.array[off] = ffBase[off] + Math.sin(elapsed * 0.42 + ffPhases[i]) * 0.32;
+            ffPos.array[off + 1] = ffBase[off + 1] + Math.cos(elapsed * 0.72 + ffPhases[i]) * 0.24;
+            ffPos.array[off + 2] = ffBase[off + 2] + Math.sin(elapsed * 0.36 + ffPhases[i] * 1.3) * 0.28;
+          }
+          ffPos.needsUpdate = true;
+        }
+      }
 
+      if (field.discoveryOrbs) {
+        field.discoveryOrbs.forEach((orb) => {
+          orb.pulse = Math.max(0, orb.pulse - delta * 1.6);
+          orb.cooldown = Math.max(0, orb.cooldown - delta);
+          if (!reducedMotion.matches) {
+            orb.group.position.y = orb.baseY + Math.sin(elapsed * 1.5 + orb.phase) * 0.14;
+            orb.crystal.rotation.y += delta * (0.9 + orb.pulse * 4.2);
+            orb.halo.rotation.z -= delta * (0.5 + orb.pulse * 2.4);
+          }
+          const scale = 1 + orb.pulse * 0.42;
+          orb.group.scale.setScalar(
+            THREE.MathUtils.damp(orb.group.scale.x, scale, 8, delta),
+          );
+          orb.halo.material.opacity = 0.28 + orb.pulse * 0.55;
+        });
+      }
 
-
-
-
-
-
+      if (field.chimePad) {
+        field.chimePad.pulse = Math.max(0, field.chimePad.pulse - delta * 1.4);
+        field.chimePad.innerRing.material.opacity = 0.36 + field.chimePad.pulse * 0.62;
+        const padScale = 1 + field.chimePad.pulse * 0.28;
+        field.chimePad.innerRing.scale.setScalar(padScale);
+      }
 
       objects.forEach((object) => {
-
-
-
-
-
-
-
         if (
-
-
-
-
-
-
-
           object === pointerDrag.current?.target ||
-
-
-
-
-
-
-
           object === handDrag.current?.target
-
-
-
-
-
-
-
-        ) return;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        )
+          return;
 
         const data = object.userData;
 
-
-
-
-
-
-
         const phase = data.phase || 0;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         if (data.kind === "creature") {
-
-
-
-
-
-
-
           // Individual movement personalities
 
-
-
-
-
-
-
           const id = data.creatureId;
-
-
-
-
-
-
-
-          const speed = id === "bot" ? 0.65 : id === "bunny" ? 1.0 : 0.45;
-
-
-
-
-
-
-
-          const range = id === "bunny" ? 0.85 : 0.55;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const wanderX =
-
-
-
-
-
-
-
-            (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const wanderZ =
-
-
-
-
-
-
-
-            (data.homeZ || 0) + Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          object.position.x +=
-
-
-
-
-
-
-
-            (wanderX - object.position.x) * Math.min(delta * 0.8, 1);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          object.position.z +=
-
-
-
-
-
-
-
-            (wanderZ - object.position.z) * Math.min(delta * 0.8, 1);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+          const personality = data.personality;
+          const speed = personality.pace;
+          const range = personality.wander;
+          const movementDelta =
+            !worldActive && data.characterInteraction ? 0 : delta;
+          let interaction = worldActive ? data.characterInteraction : null;
+
+          if (
+            interaction?.type === "curious-drift" &&
+            api.interactionTime >= interaction.endsAt
+          ) {
+            finishCharacterMovement(object, queueWorldSave);
+            interaction = null;
+          } else if (
+            interaction?.type === "hop-to-toy" &&
+            (api.interactionTime >= interaction.endsAt ||
+              !interaction.toy.parent)
+          ) {
+            if (!interaction.nudged && interaction.toy.parent) {
+              nudgeToy(object, interaction.toy);
+              interaction.nudged = true;
+            }
+            finishCharacterMovement(object, queueWorldSave);
+            interaction = null;
+          }
+
+          const curiousDrift =
+            interaction?.type === "curious-drift" ? interaction : null;
+          const toyHop =
+            interaction?.type === "hop-to-toy" ? interaction : null;
+
+          const wanderX = data.groveHopTarget
+            ? data.groveHopTarget.x
+            : curiousDrift
+              ? curiousDrift.targetX
+              : toyHop
+                ? toyHop.toy.position.x
+                : reducedMotion.matches
+              ? data.homeX || 0
+              : (data.homeX || 0) + Math.sin(elapsed * speed + phase) * range;
+
+          const wanderZ = data.groveHopTarget
+            ? data.groveHopTarget.z
+            : curiousDrift
+              ? curiousDrift.targetZ
+              : toyHop
+                ? toyHop.toy.position.z
+                : reducedMotion.matches
+              ? data.homeZ || 0
+              : (data.homeZ || 0) +
+                Math.cos(elapsed * speed * 0.7 + phase) * 0.35;
+
+          if (curiousDrift) {
+            const dx = wanderX - object.position.x;
+            const dz = wanderZ - object.position.z;
+            const distance = Math.hypot(dx, dz);
+            const step =
+              Math.min(
+                distance,
+                (reducedMotion.matches ? 0.35 : 1.25) * delta,
+              );
+            if (distance > 0.001) {
+              object.position.x += (dx / distance) * step;
+              object.position.z += (dz / distance) * step;
+            }
+            if (distance <= step + 0.08) {
+              object.position.x = curiousDrift.targetX;
+              object.position.z = curiousDrift.targetZ;
+              finishCharacterMovement(object, queueWorldSave);
+              interaction = null;
+            }
+          } else {
+            const followRate = toyHop
+              ? reducedMotion.matches
+                ? 1.5
+                : 4.2
+              : 0.8;
+            object.position.x +=
+              (wanderX - object.position.x) * Math.min(delta * followRate, 1);
+            object.position.z +=
+              (wanderZ - object.position.z) * Math.min(delta * followRate, 1);
+          }
+
+          if (toyHop && toyHop.toy.parent) {
+            const distance = Math.hypot(
+              toyHop.toy.position.x - object.position.x,
+              toyHop.toy.position.z - object.position.z,
+            );
+            if (distance <= 0.6) {
+              if (!toyHop.nudged) {
+                nudgeToy(object, toyHop.toy);
+                toyHop.nudged = true;
+              }
+              finishCharacterMovement(object, queueWorldSave);
+            }
+          }
 
           // Jump physics
 
-
-
-
-
-
-
           if (data.jumpVelocity > 0 || data.jumpHeight > 0) {
+            data.jumpVelocity -= 9.8 * movementDelta;
 
-
-
-
-
-
-
-            data.jumpVelocity -= 9.8 * delta;
-
-
-
-
-
-
-
-            data.jumpHeight += data.jumpVelocity * delta;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            data.jumpHeight += data.jumpVelocity * movementDelta;
 
             if (data.jumpHeight <= 0) {
-
-
-
-
-
-
-
               data.jumpHeight = 0;
 
-
-
-
-
-
-
               data.jumpVelocity = 0;
-
-
-
-
-
-
-
             }
-
-
-
-
-
-
-
           }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const bob = Math.sin(elapsed * 2 + phase) * 0.07;
-
-
-
-
-
-
+          const bob = reducedMotion.matches
+            ? 0
+            : Math.sin(elapsed * 2 + phase) * personality.bob;
 
           object.position.y = bob + data.jumpHeight;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
           // Different movement styles
 
-
-
-
-
-
-
           if (id === "bunny") {
+            object.rotation.z = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 3 + phase) * 0.045 +
+                Math.sin(elapsed * 0.55 + phase) * 0.018 * motionScale;
 
-
-
-
-
-
-
-            object.rotation.z = Math.sin(elapsed * 3 + phase) * 0.045;
-
-
-
-
-
-
-
-            object.scale.y = 1 + Math.sin(elapsed * 3 + phase) * 0.045;
-
-
-
-
-
-
-
+            object.scale.y = reducedMotion.matches
+              ? 1
+              : 1 + Math.sin(elapsed * 3 + phase) * personality.bob * 0.5;
           } else if (id === "bot") {
+            object.rotation.y = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 0.8 + phase) * personality.turn;
 
-
-
-
-
-
-
-            object.rotation.y =
-
-
-
-
-
-
-
-              Math.sin(elapsed * 0.8 + phase) * 0.22;
-
-
-
-
-
-
-
-            object.rotation.x = Math.sin(elapsed * 1.5 + phase) * 0.025;
-
-
-
-
-
-
-
+            object.rotation.x = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 1.5 + phase) * 0.025;
           } else {
+            object.rotation.y = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 0.7 + phase) * personality.turn;
 
+            object.rotation.z =
+              Math.sin(elapsed * 0.42 + phase) * 0.035 * motionScale;
 
-
-
-
-
-
-            object.rotation.y =
-
-
-
-
-
-
-
-              Math.sin(elapsed * 0.7 + phase) * 0.2;
-
-
-
-
-
-
-
-            object.scale.y = 1 + Math.sin(elapsed * 2.4 + phase) * 0.035;
-
-
-
-
-
-
-
+            const baseScale = data.baseScale || 1;
+            const styleBob =
+              data.idleStyle === "bouncy"
+                ? Math.abs(Math.sin(elapsed * 3.4 + phase)) * 0.055
+                : data.idleStyle === "calm"
+                  ? Math.sin(elapsed * 1.4 + phase) * 0.02
+                  : Math.sin(elapsed * 2.4 + phase) * 0.035;
+            object.scale.y = reducedMotion.matches
+              ? baseScale
+              : baseScale * (1 + styleBob);
           }
 
+          if (data.accessoryGroup?.userData.floatingHalo) {
+            const baseY = data.accessoryGroup.userData.baseY ?? 1.66;
+            data.accessoryGroup.position.y = reducedMotion.matches
+              ? baseY
+              : baseY + Math.sin(elapsed * 1.8 + phase) * 0.05;
+            if (!reducedMotion.matches) {
+              data.accessoryGroup.rotation.y += delta * 0.55;
+            }
+          }
 
+          if (data.body) {
+            const breathing =
+              Math.sin(elapsed * 1.35 + phase) * 0.018 * motionScale;
+            const idleSquash = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 2.4 + phase) * 0.012;
+            const reactionSquash =
+              !reducedMotion.matches && data.reactionUntil > now
+                ? (0.5 + Math.sin(elapsed * 15) * 0.5) * 0.035
+                : 0;
+            data.body.scale.x =
+              data.body.userData.baseScaleX * (1 - breathing * 0.45);
+            data.body.scale.y =
+              data.body.userData.baseScaleY *
+              (1 + breathing + idleSquash - reactionSquash);
+            data.body.scale.z =
+              data.body.userData.baseScaleZ * (1 - breathing * 0.45);
+          }
 
-
-
-
-
-
-
-
-
-
-
-
+          if (data.eyes) {
+            const blinkPeriod = id === "bot" ? 4.8 : 5.2;
+            const blinkWindow = id === "bot" ? 0.14 : 0.16;
+            const blinkCycle = (elapsed * 0.65 + phase) % blinkPeriod;
+            const blink =
+              !reducedMotion.matches && blinkCycle < blinkWindow
+                ? Math.sin((blinkCycle / blinkWindow) * Math.PI) *
+                  (id === "bot" ? 1 : motionScale)
+                : 0;
+            data.eyes.forEach((eye) => {
+              eye.scale.y = eye.userData.baseScaleY * (1 - blink * 0.88);
+            });
+          }
 
           // Temporary excitement reaction
 
-
-
-
-
-
-
-          if (data.reactionUntil > now) {
-
-
-
-
-
-
-
-            const pulse = 1 + Math.sin(elapsed * 18) * 0.07;
-
-
-
-
-
-
+          const baseScaleXZ = data.baseScale || 1;
+          if (!reducedMotion.matches && data.reactionUntil > now) {
+            const pulse =
+              baseScaleXZ *
+              (1 +
+                Math.sin(elapsed * 18) *
+                  0.07 *
+                  (personality.reaction || 1));
 
             object.scale.x = pulse;
 
-
-
-
-
-
-
             object.scale.z = pulse;
-
-
-
-
-
-
-
           } else {
+            object.scale.x += (baseScaleXZ - object.scale.x) * delta * 5;
 
-
-
-
-
-
-
-            object.scale.x += (1 - object.scale.x) * delta * 5;
-
-
-
-
-
-
-
-            object.scale.z += (1 - object.scale.z) * delta * 5;
-
-
-
-
-
-
-
+            object.scale.z += (baseScaleXZ - object.scale.z) * delta * 5;
+          }
+          if (data.ears) {
+            const twitchCycle = (elapsed + phase) % 4.8;
+            const earTwitch =
+              twitchCycle < 0.2
+                ? Math.sin((twitchCycle / 0.2) * Math.PI) *
+                  0.08 *
+                  motionScale
+                : 0;
+            const reactionFlick =
+              !reducedMotion.matches && data.reactionUntil > now
+                ? Math.sin(elapsed * 12) * 0.025
+                : 0;
+            data.ears.forEach((ear, index) => {
+              const direction = index === 0 ? -1 : 1;
+              ear.rotation.z =
+                ear.userData.baseRotationZ +
+                (reducedMotion.matches
+                  ? earTwitch * direction
+                  : Math.sin(elapsed * speed * 2 + phase) *
+                      0.045 *
+                      direction *
+                      motionScale +
+                    earTwitch * direction +
+                    reactionFlick);
+            });
           }
 
-
-
-
-
-
-
+          if (data.antenna && data.antennaLight) {
+            const reactionPulse =
+              !reducedMotion.matches && data.reactionUntil > now ? 0.035 : 0;
+            data.antenna.rotation.z = reducedMotion.matches
+              ? data.antenna.userData.baseRotationZ
+              : data.antenna.userData.baseRotationZ +
+                Math.sin(elapsed * 1.1 + phase) * 0.025;
+            const lightPulse = reducedMotion.matches
+              ? 0
+              : Math.sin(elapsed * 1.8 + phase) * 0.035 + reactionPulse;
+            data.antennaLight.scale.setScalar(
+              data.antennaLight.userData.baseScale * (1 + lightPulse),
+            );
+          }
         } else if (data.kind === "toy") {
-
-
-
-
-
-
-
           // Gravity and floor bounce
-
-
-
-
-
-
 
           data.vy -= 9.8 * delta;
 
-
-
-
-
-
-
           object.position.y += data.vy * delta;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
           if (object.position.y < 0.4) {
-
-
-
-
-
-
-
             object.position.y = 0.4;
-
-
-
-
-
-
 
             data.vy = Math.abs(data.vy) * data.bounce;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             if (data.vy < 0.45) data.vy = 0;
-
-
-
-
-
-
-
           }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
           // Horizontal momentum and friction
 
-
-
-
-
-
-
           object.position.x += data.vx * delta;
-
-
-
-
-
-
 
           object.position.z += data.vz * delta;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
           const friction = Math.pow(0.975, delta * 60);
-
-
-
-
-
-
 
           data.vx *= friction;
 
-
-
-
-
-
-
           data.vz *= friction;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
           // Playground boundaries
 
-
-
-
-
-
-
           if (object.position.x < -5 || object.position.x > 5) {
-
-
-
-
-
-
-
-            object.position.x = THREE.MathUtils.clamp(
-
-
-
-
-
-
-
-              object.position.x, -5, 5
-
-
-
-
-
-
-
-            );
-
-
-
-
-
-
+            object.position.x = THREE.MathUtils.clamp(object.position.x, -5, 5);
 
             data.vx *= -0.65;
-
-
-
-
-
-
-
           }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
           if (object.position.z < -3.5 || object.position.z > 3.5) {
-
-
-
-
-
-
-
             object.position.z = THREE.MathUtils.clamp(
-
-
-
-
-
-
-
-              object.position.z, -3.5, 3.5
-
-
-
-
-
-
-
+              object.position.z,
+              -3.5,
+              3.5,
             );
 
-
-
-
-
-
-
             data.vz *= -0.65;
-
-
-
-
-
-
-
           }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
           // Rotation responds to movement
 
+          if (!reducedMotion.matches) {
+            object.rotation.x += (data.vz * 0.7 + 0.003) * delta;
 
+            object.rotation.z -= data.vx * 0.7 * delta;
 
-
-
-
-
-          object.rotation.x += (data.vz * 0.7 + 0.003) * delta;
-
-
-
-
-
-
-
-          object.rotation.z -= data.vx * 0.7 * delta;
-
-
-
-
-
-
-
-          object.rotation.y += 0.35 * delta;
-
-
-
-
-
-
-
+            object.rotation.y += 0.35 * delta;
+          }
         }
-
-
-
-
-
-
-
       });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
       // Lightweight toy-to-toy collisions
 
-
-
-
-
-
-
       const toys = objects.filter((object) => object.userData.kind === "toy");
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       for (let i = 0; i < toys.length; i++) {
-
-
-
-
-
-
-
         for (let j = i + 1; j < toys.length; j++) {
-
-
-
-
-
-
-
           const a = toys[i];
-
-
-
-
-
-
 
           const b = toys[j];
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
           if (
-
-
-
-
-
-
-
             a === pointerDrag.current?.target ||
-
-
-
-
-
-
-
             b === pointerDrag.current?.target ||
-
-
-
-
-
-
-
             a === handDrag.current?.target ||
-
-
-
-
-
-
-
             b === handDrag.current?.target
-
-
-
-
-
-
-
-          ) continue;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+          )
+            continue;
 
           const dx = b.position.x - a.position.x;
 
-
-
-
-
-
-
           const dz = b.position.z - a.position.z;
-
-
-
-
-
-
 
           const distance = Math.hypot(dx, dz);
 
-
-
-
-
-
-
           const minimum = a.userData.radius + b.userData.radius;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
           if (distance > 0.001 && distance < minimum) {
-
-
-
-
-
-
-
             const nx = dx / distance;
-
-
-
-
-
-
 
             const nz = dz / distance;
 
-
-
-
-
-
-
             const overlap = (minimum - distance) * 0.5;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
             a.position.x -= nx * overlap;
 
-
-
-
-
-
-
             a.position.z -= nz * overlap;
-
-
-
-
-
-
 
             b.position.x += nx * overlap;
 
-
-
-
-
-
-
             b.position.z += nz * overlap;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             const relative =
-
-
-
-
-
-
-
               (b.userData.vx - a.userData.vx) * nx +
-
-
-
-
-
-
-
               (b.userData.vz - a.userData.vz) * nz;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             if (relative < 0) {
-
-
-
-
-
-
-
               const impulse = relative * 0.65;
-
-
-
-
-
-
 
               a.userData.vx += impulse * nx;
 
-
-
-
-
-
-
               a.userData.vz += impulse * nz;
-
-
-
-
-
-
 
               b.userData.vx -= impulse * nx;
 
-
-
-
-
-
-
               b.userData.vz -= impulse * nz;
-
-
-
-
-
-
-
-            }
-
-
-
-
-
-
-
-          }
-
-
-
-
-
-
-
-        }
-
-
-
-
-
-
-
-      }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      // STAR_CATCHER_GAME_LAYER: update timer and collect targets
-
-
-
-
-
-
-
-      const game = gameRef.current;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      if (game.target) {
-
-
-
-
-
-
-
-        game.target.rotation.y += delta * 1.8;
-
-
-
-
-
-
-
-        game.target.position.y = Math.sin(elapsed * 2.8) * 0.08;
-
-
-
-
-
-
-
-      }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      if (game.active) {
-
-
-
-
-
-
-
-        const previousSecond = Math.ceil(game.seconds);
-
-
-
-
-
-
-
-        game.seconds = Math.max(0, game.seconds - delta);
-
-
-
-
-
-
-
-        const currentSecond = Math.ceil(game.seconds);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        if (currentSecond !== previousSecond) {
-
-
-
-
-
-
-
-          setGameTime(currentSecond);
-
-
-
-
-
-
-
-        }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        
-        if (game.target) {
-          // Only deliberate player-controlled movement can collect a star.
-          const dragged =
-            pointerDrag.current?.target ||
-            handDrag.current?.target;
-
-          const now = performance.now();
-
-          if (dragged && now >= game.nextCollectAt) {
-            const dx = dragged.position.x - game.target.position.x;
-            const dz = dragged.position.z - game.target.position.z;
-
-            if (Math.hypot(dx, dz) < 0.82) {
-              game.score += 1;
-              game.nextCollectAt = now + 550;
-
-              setGameScore(game.score);
-              setMessage("Star collected! " + game.score + " stars so far.");
-
-              spawnStarTarget();
             }
           }
         }
-
-        if (game.seconds <= 0) {
-
-
-
-
-
-
-
-          game.active = false;
-
-
-
-
-
-
-
-          game.paused = false;
-
-
-
-
-
-
-
-          removeStarTarget();
-
-
-
-
-
-
-
-          setGameTime(0);
-
-
-
-
-
-
-
-          setGameStatus("finished");
-
-
-
-
-
-
-
-          setMessage("Time is up! You collected " + game.score + " stars.");
-
-
-
-
-
-
-
-        }
-
-
-
-
-
-
-
       }
 
+      // Frame-rate-independent damped camera staging per destination
+      const activeExp = experienceRef.current;
+      const swayX = reducedMotion.matches ? 0 : Math.sin(elapsed * 0.24) * 0.22;
+      const swayY = reducedMotion.matches ? 0 : Math.cos(elapsed * 0.18) * 0.08;
+      if (activeExp === "home") {
+        desiredCamPos.set(0.35 + swayX, 3.85 + swayY, 7.6);
+        desiredLookAt.set(-0.25, 0.72, -0.15);
+      } else if (activeExp === "games") {
+        desiredCamPos.set(-1.35 + swayX * 0.6, 5.15, 9.0);
+        desiredLookAt.set(0.1, 0.78, -0.35);
+      } else if (activeExp === "gestures") {
+        desiredCamPos.set(0.9 + swayX * 0.6, 3.45 + swayY, 7.9);
+        desiredLookAt.set(-0.2, 1.25, -0.1);
+      } else if (activeExp === "companion") {
+        const spot = objects.find(
+          (object) =>
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === api.selectedCreatureId,
+        );
+        if (spot) {
+          const isNarrow = host.clientWidth <= 760;
+          desiredCamPos.set(
+            spot.position.x + swayX * 0.32,
+            1.78 + swayY * 0.35,
+            spot.position.z + (isNarrow ? 4.4 : 3.9),
+          );
+          desiredLookAt.set(spot.position.x, 0.55, spot.position.z);
+        } else {
+          desiredCamPos.set(0, 2.5, 5.2);
+          desiredLookAt.set(0, 0.65, 0);
+        }
+      } else if (activeExp === "studio") {
+        const spot = objects.find(
+          (object) =>
+            object.userData.kind === "creature" &&
+            object.userData.creatureId === api.selectedCreatureId,
+        );
+        if (spot) {
+          const isNarrow = host.clientWidth <= 760;
+          const xOffset = isNarrow ? 0 : -1.15;
+          desiredCamPos.set(
+            spot.position.x + xOffset * 0.55 + swayX * 0.35,
+            2.35 + swayY * 0.4,
+            spot.position.z + (isNarrow ? 4.9 : 4.35),
+          );
+          desiredLookAt.set(spot.position.x + xOffset, 0.72, spot.position.z);
+        } else {
+          desiredCamPos.set(0, 3.5, 6.8);
+          desiredLookAt.set(-0.85, 0.75, 0);
+        }
+      } else {
+        desiredCamPos.set(0, 4.8, 8.4);
+        desiredLookAt.set(0, 0.82, 0);
+      }
 
-
-
-
-
-
-
-
-
-
-
-
-
+      if (reducedMotion.matches) {
+        camera.position.copy(desiredCamPos);
+        currentLookTarget.copy(desiredLookAt);
+      } else {
+        const dampLambda = activeExp === "world" ? 5.2 : 3.4;
+        camera.position.x = THREE.MathUtils.damp(
+          camera.position.x,
+          desiredCamPos.x,
+          dampLambda,
+          delta,
+        );
+        camera.position.y = THREE.MathUtils.damp(
+          camera.position.y,
+          desiredCamPos.y,
+          dampLambda,
+          delta,
+        );
+        camera.position.z = THREE.MathUtils.damp(
+          camera.position.z,
+          desiredCamPos.z,
+          dampLambda,
+          delta,
+        );
+        currentLookTarget.x = THREE.MathUtils.damp(
+          currentLookTarget.x,
+          desiredLookAt.x,
+          dampLambda,
+          delta,
+        );
+        currentLookTarget.y = THREE.MathUtils.damp(
+          currentLookTarget.y,
+          desiredLookAt.y,
+          dampLambda,
+          delta,
+        );
+        currentLookTarget.z = THREE.MathUtils.damp(
+          currentLookTarget.z,
+          desiredLookAt.z,
+          dampLambda,
+          delta,
+        );
+      }
+      camera.lookAt(currentLookTarget);
 
       renderer.render(scene, camera);
-
-
-
-
-
-
-
     };
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationId) cancelAnimationFrame(animationId);
+        animationId = null;
+        return;
+      }
 
+      if (animationId === null || animationId === undefined) {
+        animationId = requestAnimationFrame(animate);
+      }
+    };
 
-
-
-
-
-
-
-
-
-
-
-
-
-    animate();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    addCreature("blob");
-
-
-
-
-
-
-
-    addCreature("bunny");
-
-
-
-
-
-
-
-    addCreature("bot");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    animationId = requestAnimationFrame(animate);
 
     updateStatus("Playground ready");
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     return () => {
-
-
-
-
-
-
-
       cancelAnimationFrame(animationId);
 
+      timer.dispose();
 
+      if (resizeObserver) resizeObserver.disconnect();
+      else window.removeEventListener("resize", resize);
 
-
-
-
-
-      window.removeEventListener("resize", resize);
-
-
-
-
-
-
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
 
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
 
-
-
-
-
-
-
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
-
-
-
-
-
-
 
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
 
-
-
-
-
-
-
       renderer.domElement.removeEventListener("pointercancel", onPointerUp);
 
-
-
-
-
-
-
-      scene.traverse((item) => {
-
-
-
-
-
-
-
-        if (item.geometry) item.geometry.dispose();
-
-
-
-
-
-
-
-        if (item.material) {
-
-
-
-
-
-
-
-          if (Array.isArray(item.material)) item.material.forEach((m) => m.dispose());
-
-
-
-
-
-
-
-          else item.material.dispose();
-
-
-
-
-
-
-
-        }
-
-
-
-
-
-
-
-      });
-
-
-
-
-
-
-
-      renderer.dispose();
-
-
-
-
-
-
-
-      if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement);
-
-
-
-
-
-
-
+      sceneReadyRef.current = false;
       sceneApi.current = null;
-
-
-
-
-
-
 
       pointerDrag.current = null;
 
+      disposeObjectResources(scene);
 
+      envTarget.dispose();
+      renderer.dispose();
 
-
-
-
-
+      if (renderer.domElement.parentNode === host)
+        host.removeChild(renderer.domElement);
     };
-
-
-
-
-
-
-
-  }, [addCreature, updateStatus]);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  }, [loadedWorld, queueWorldSave, updateStatus]);
 
   useEffect(() => {
-
-
-
-
-
-
-
     const api = sceneApi.current;
-
-
-
-
-
-
 
     if (!api) return;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const cameraMode = mode === "camera";
-
-
-
-
-
-
-
-      const preset = ENVIRONMENTS[environment] || ENVIRONMENTS.meadow;
-
-
-
-
-
-
-
-    api.scene.background = cameraMode ? null : new THREE.Color(preset.background);
-
-
-
-
-
-
-
-    api.renderer.setClearColor(preset.background, cameraMode ? 0 : 1);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    api.floor.material.color.setHex(cameraMode ? 0xffffff : preset.floor);
-
-
-
-
-
-
-
-    api.floor.material.transparent = cameraMode;
-
-
-
-
-
-
-
-    api.floor.material.opacity = cameraMode ? 0.14 : 1;
-
-
-
-
-
-
-
+    const preset = ENVIRONMENTS[environment] || ENVIRONMENTS.meadow;
+
+    api.scene.background = new THREE.Color(preset.background);
+    api.renderer.setClearColor(preset.background, 1);
+    applyFieldEnvironment(api.field, preset);
+    api.floor.material.transparent = false;
+    api.floor.material.opacity = 1;
     api.floor.material.needsUpdate = true;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    api.grid.material.transparent = cameraMode;
-
-
-
-
-
-
-
-    api.grid.material.opacity = cameraMode ? 0.22 : 1;
-
-
-
-
-
-
-
-    api.grid.material.needsUpdate = true;
-
-
-
-
-
-
-
   }, [mode, environment]);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+  useEffect(() => {
+    if (!sceneReady) return;
+    queueWorldSave();
+  }, [
+    characterAppearances,
+    environment,
+    queueWorldSave,
+    sceneReady,
+    selected,
+    studioColor,
+    studioScale,
+  ]);
 
   useEffect(() => {
-
-
-
-
-
-
-
     const api = sceneApi.current;
-
-
-
-
-
-
 
     if (!api) return;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const tintObject = (object) => {
-
-
-
-
-
-
-
-      object.traverse((child) => {
-
-
-
-
-
-
-
-        if (!child.isMesh) return;
-
-
-
-
-
-
-
-        const materials = Array.isArray(child.material)
-
-
-
-
-
-
-
-          ? child.material
-
-
-
-
-
-
-
-          : [child.material];
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        materials.forEach((material) => {
-
-
-
-
-
-
-
-          if (material?.userData?.studioTint) {
-
-
-
-
-
-
-
-            material.color.set(studioColor);
-
-
-
-
-
-
-
-          }
-
-
-
-
-
-
-
-        });
-
-
-
-
-
-
-
-      });
-
-
-
-
-
-
-
-    };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    api.objects.forEach((object) => {
-
-
-
-
-
-
-
-      if (
-
-
-
-
-
-
-
+    // Update focus halo without clobbering individual Studio-customized colors.
+    api.selectedCreatureId = selected;
+    const focusedCreature = api.objects.find(
+      (object) =>
         object.userData.kind === "creature" &&
-
-
-
-
-
-
-
-        object.userData.creatureId === selected
-
-
-
-
-
-
-
-      ) {
-
-
-
-
-
-
-
-        tintObject(object);
-
-
-
-
-
-
-
-      }
-
-
-
-
-
-
-
-    });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const latestToy = [...api.objects]
-
-
-
-
-
-
-
-      .reverse()
-
-
-
-
-
-
-
-      .find((object) => object.userData.kind === "toy");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if (latestToy) {
-
-
-
-
-
-
-
-      tintObject(latestToy);
-
-
-
-
-
-
-
-      latestToy.scale.setScalar(studioScale);
-
-
-
-
-
-
-
+        object.userData.creatureId === selected,
+    );
+    if (focusedCreature) {
+      const bounds = new THREE.Box3().setFromObject(focusedCreature);
+      const size = new THREE.Vector3();
+      bounds.getSize(size);
+      const radius = Math.max(size.x, size.z) * 0.62 + 0.2;
+      api.selectionHalo.scale.set(radius, 1, radius);
     }
 
-
-
-
-
-
-
-  }, [studioColor, studioScale, selected, objectCount]);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    // Do NOT retroactively mutate previously placed Living World toys or other
+    // characters when changing focus.
+  }, [characterAppearances, selected, objectCount]);
 
   const stopCamera = useCallback(() => {
-
-
-
-
-
-
+    cameraRequestId.current += 1;
+    cameraRequest.current = null;
+    trackingRequestId.current += 1;
 
     if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
 
-
-
-
-
-
-
     trackingFrame.current = null;
 
-
-
-
-
-
-
     if (handTask.current) {
-
-
-
-
-
-
-
       handTask.current.close();
 
-
-
-
-
-
-
       handTask.current = null;
-
-
-
-
-
-
-
     }
-
-
-
-
-
-
 
     if (cameraStream.current) {
-
-
-
-
-
-
-
       cameraStream.current.getTracks().forEach((track) => track.stop());
 
-
-
-
-
-
-
       cameraStream.current = null;
-
-
-
-
-
-
-
     }
-
-
-
-
-
-
 
     if (videoRef.current) videoRef.current.srcObject = null;
 
-
-
-
-
-
-
+    const activeHandObject = handDrag.current?.target;
+    if (activeHandObject?.userData.kind === "creature") {
+      activeHandObject.userData.homeX = activeHandObject.position.x;
+      activeHandObject.userData.homeZ = activeHandObject.position.z;
+    }
     handDrag.current = null;
-
-
-
-
-
-
+    queueWorldSave();
 
     if (sceneApi.current?.handCursor) {
-
-
-
-
-
-
-
       sceneApi.current.handCursor.visible = false;
-
-
-
-
-
-
-
     }
 
-
-
-
-
-
+    if (sceneApi.current) {
+      sceneApi.current.handWorldPosition = null;
+    }
 
     if (sceneApi.current?.selectionHalo) {
-
-
-
-
-
-
-
       sceneApi.current.selectionHalo.visible = false;
-
-
-
-
-
-
-
     }
-
-
-
-
-
-
 
     setCameraOn(false);
 
-
-
-
-
-
-
     setTrackingOn(false);
-
-
-
-
-
-
 
     setHandSeen(false);
 
-
-
-
-
-
+    setActiveGesture({ gesture: "none", hands: 0 });
+    handStreamRef.current.primary.visible = false;
+    handStreamRef.current.secondary.visible = false;
+    swipeHistoryRef.current = [];
 
     setTrackingLoading(false);
 
-
-
-
-
-
+    setMode("world");
 
     updateStatus("Camera off");
-
-
-
-
-
-
-
-  }, [updateStatus]);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  }, [queueWorldSave, updateStatus]);
 
   const startCamera = useCallback(async () => {
+    if (cameraStream.current) {
+      setMode("camera");
+      updateStatus("Camera connected");
+      return;
+    }
 
+    if (cameraRequest.current !== null) return;
 
-
-
-
-
+    const requestId = cameraRequestId.current + 1;
+    cameraRequestId.current = requestId;
+    cameraRequest.current = requestId;
 
     try {
-
-
-
-
-
-
-
       updateStatus("Requesting camera permission...");
-
-
-
-
-
-
 
       let stream;
 
-
-
-
-
-
-
       try {
-
-
-
-
-
-
-
         stream = await navigator.mediaDevices.getUserMedia({
-
-
-
-
-
-
-
           video: {
-
-
-
-
-
-
-
             facingMode: { ideal: "user" },
-
-
-
-
-
-
 
             width: { ideal: 640 },
 
-
-
-
-
-
-
             height: { ideal: 480 },
-
-
-
-
-
-
-
           },
 
-
-
-
-
-
-
           audio: false,
-
-
-
-
-
-
-
         });
+      } catch (error) {
+        if (
+          error.name !== "OverconstrainedError" &&
+          error.name !== "ConstraintNotSatisfiedError"
+        ) {
+          throw error;
+        }
 
-
-
-
-
-
-
-      } catch {
-
-
-
-
-
-
-
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-
-
-
-
-
-
-
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
       }
 
+      if (requestId !== cameraRequestId.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
 
-
-
-
-
-
-
-
-
-
-
-
-
+      const video = videoRef.current;
+      if (!video) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error("Camera preview is unavailable");
+      }
 
       cameraStream.current = stream;
+      video.srcObject = stream;
 
-
-
-
-
-
-
-      if (videoRef.current) {
-
-
-
-
-
-
-
-        videoRef.current.srcObject = stream;
-
-
-
-
-
-
-
-        await videoRef.current.play();
-
-
-
-
-
-
-
+      try {
+        await video.play();
+      } catch (error) {
+        if (cameraStream.current === stream) cameraStream.current = null;
+        if (video.srcObject === stream) video.srcObject = null;
+        stream.getTracks().forEach((track) => track.stop());
+        throw error;
       }
 
-
-
-
-
-
+      if (requestId !== cameraRequestId.current) {
+        if (cameraStream.current === stream) cameraStream.current = null;
+        if (video.srcObject === stream) video.srcObject = null;
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
 
       setCameraOn(true);
 
-
-
-
-
-
-
       setMode("camera");
-
-
-
-
-
-
 
       updateStatus("Camera connected");
 
-
-
-
-
-
-
       setMessage("Your world is now around you.");
-
-
-
-
-
-
-
     } catch (error) {
+      if (requestId !== cameraRequestId.current) return;
 
+      updateStatus(
+        error?.name === "NotAllowedError"
+          ? "Camera permission was denied"
+          : "Could not open camera",
+      );
 
-
-
-
-
-
-      updateStatus(error.name === "NotAllowedError" ? "Camera permission was denied" : "Could not open camera");
-
-
-
-
-
-
-
-      setMessage("Allow camera access in your browser settings, then try again.");
-
-
-
-
-
-
-
+      setMessage(
+        "Allow camera access in your browser settings, then try again.",
+      );
+    } finally {
+      if (cameraRequest.current === requestId) cameraRequest.current = null;
     }
-
-
-
-
-
-
-
   }, [updateStatus]);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   const startHandTracking = useCallback(async () => {
-
-
-
-
-
-
+    const requestId = trackingRequestId.current + 1;
+    trackingRequestId.current = requestId;
 
     if (!cameraStream.current || !videoRef.current) {
-
-
-
-
-
-
-
       await startCamera();
 
-
-
-
-
-
-
-      return;
-
-
-
-
-
-
-
+      if (requestId !== trackingRequestId.current) return;
+      if (!cameraStream.current || !videoRef.current) return;
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     if (!window.isSecureContext && location.hostname !== "localhost") {
-
-
-
-
-
-
-
       updateStatus("Camera tracking needs HTTPS or localhost");
 
-
-
-
-
-
-
       return;
-
-
-
-
-
-
-
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     try {
-
-
-
-
-
-
-
       setTrackingLoading(true);
-
-
-
-
-
-
 
       updateStatus("Loading hand tracking model...");
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
-
-
-
-
-
-
+      if (requestId !== trackingRequestId.current) return;
 
       const landmarker = await HandLandmarker.createFromOptions(vision, {
-
-
-
-
-
-
-
         baseOptions: {
-
-
-
-
-
-
-
-          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-
-
-
-
-
-
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 
           delegate: "CPU",
-
-
-
-
-
-
-
         },
-
-
-
-
-
-
 
         runningMode: "VIDEO",
 
-
-
-
-
-
-
-        numHands: 1,
-
-
-
-
-
-
-
+        numHands: 2,
       });
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+      if (requestId !== trackingRequestId.current) {
+        landmarker.close();
+        return;
+      }
 
       handTask.current = landmarker;
 
-
-
-
-
-
-
       setTrackingOn(true);
 
+      updateStatus("Show one or two hands to the camera");
 
-
-
-
-
-
-      updateStatus("Show one hand to the camera");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+      const reportGesture = (gesture, hands) => {
+        setActiveGesture((prev) =>
+          prev.gesture === gesture && prev.hands === hands
+            ? prev
+            : { gesture, hands },
+        );
+      };
 
       const detect = () => {
-
-
-
-
-
-
+        if (requestId !== trackingRequestId.current) {
+          trackingFrame.current = null;
+          return;
+        }
 
         trackingFrame.current = requestAnimationFrame(detect);
 
-
-
-
-
-
-
         const video = videoRef.current;
-
-
-
-
-
-
 
         if (!video || video.readyState < 2 || !handTask.current) return;
 
-
-
-
-
-
-
         const now = performance.now();
 
-
-
-
-
-
-
-        if (now - lastHandTime.current < 70) return;
-
-
-
-
-
-
+        if (now - lastHandTime.current < 50) return;
 
         lastHandTime.current = now;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         try {
-
-
-
-
-
-
-
           const result = handTask.current.detectForVideo(video, now);
-
-
-
-
-
-
-
-          const landmarks = result.landmarks?.[0];
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+          const allHands = result.landmarks || [];
+          const landmarks = allHands[0];
 
           if (!landmarks) {
-
-
-
-
-
-
-
             setHandSeen(false);
+            reportGesture("none", 0);
+            handStreamRef.current.primary.visible = false;
+            handStreamRef.current.secondary.visible = false;
+            swipeHistoryRef.current = [];
 
-
-
-
-
-
-
+            const releasedObject = handDrag.current?.target;
+            if (releasedObject?.userData.kind === "creature") {
+              releasedObject.userData.homeX = releasedObject.position.x;
+              releasedObject.userData.homeZ = releasedObject.position.z;
+            }
+            if (releasedObject) queueWorldSave();
             handDrag.current = null;
 
-
-
-
-
-
-
             const lostApi = sceneApi.current;
-
-
-
-
-
-
-
+            if (lostApi) lostApi.handWorldPosition = null;
             if (lostApi?.handCursor) lostApi.handCursor.visible = false;
-
-
-
-
-
-
-
             if (lostApi?.selectionHalo) lostApi.selectionHalo.visible = false;
 
-
-
-
-
-
-
-            updateStatus("Show one hand to the camera");
-
-
-
-
-
-
-
+            updateStatus("Show one or two hands to the camera");
             return;
-
-
-
-
-
-
-
           }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
           setHandSeen(true);
 
-
-
-
-
-
-
-          const thumb = landmarks[4];
-
-
-
-
-
-
-
-          const index = landmarks[8];
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const pinchDistance = Math.hypot(
-
-
-
-
-
-
-
-            thumb.x - index.x,
-
-
-
-
-
-
-
-            thumb.y - index.y
-
-
-
-
-
-
-
-          );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
           const api = sceneApi.current;
-
-
-
-
-
-
-
           if (!api) return;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          // Convert MediaPipe coordinates into the visible webcam viewport.
-
-
-
-
-
-
-
-          // The webcam uses object-fit: cover and is mirrored with scaleX(-1).
-
-
-
-
-
-
-
-          const videoWidth = video.videoWidth || 640;
-
-
-
-
-
-
-
-          const videoHeight = video.videoHeight || 480;
-
-
-
-
-
-
-
-          const stageWidth = api.host.clientWidth;
-
-
-
-
-
-
-
-          const stageHeight = api.host.clientHeight;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          if (!stageWidth || !stageHeight) return;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const scale = Math.max(
-
-
-
-
-
-
-
-            stageWidth / videoWidth,
-
-
-
-
-
-
-
-            stageHeight / videoHeight
-
-
-
-
-
-
-
-          );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const renderedWidth = videoWidth * scale;
-
-
-
-
-
-
-
-          const renderedHeight = videoHeight * scale;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const cropX = (renderedWidth - stageWidth) / 2;
-
-
-
-
-
-
-
-          const cropY = (renderedHeight - stageHeight) / 2;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const midpointX = (thumb.x + index.x) / 2;
-
-
-
-
-
-
-
-          const midpointY = (thumb.y + index.y) / 2;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const visibleX =
-
-
-
-
-
-
-
-            (midpointX * renderedWidth - cropX) / stageWidth;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const visibleY =
-
-
-
-
-
-
-
-            (midpointY * renderedHeight - cropY) / stageHeight;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          // Match the mirrored front-camera display.
-
-
-
-
-
-
-
-          const screenX = 1 - visibleX;
-
-
-
-
-
-
-
-          const screenY = visibleY;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          const pointer = new THREE.Vector2(
-
-
-
-
-
-
-
-            screenX * 2 - 1,
-
-
-
-
-
-
-
-            1 - screenY * 2
-
-
-
-
-
-
-
-          );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+          const toScreenPoint = (normPt) => ({
+            x: THREE.MathUtils.clamp(1 - normPt.x, 0, 1),
+            y: THREE.MathUtils.clamp(normPt.y, 0, 1),
+          });
+
+          const primaryPose = classifyHandPose(landmarks, Boolean(handDrag.current));
+          const primaryScreen = toScreenPoint(primaryPose.palmCenter);
+
+          // Update swipe history for primary palm (unmirrored webcam x)
+          const history = swipeHistoryRef.current;
+          history.push({ x: primaryPose.palmCenter.x, y: primaryPose.palmCenter.y, t: now });
+          while (history.length > 10) history.shift();
+          const swipe = !handDrag.current
+            ? detectHorizontalSwipe(history, now, 900, lastGroupCheerRef.current)
+            : null;
+
+          let currentGesture = swipe || primaryPose.pose;
+          if (allHands.length >= 2) {
+            currentGesture = "two-hand";
+            const secondPose = classifyHandPose(allHands[1], false);
+            const secondScreen = toScreenPoint(secondPose.palmCenter);
+            handStreamRef.current.secondary = {
+              visible: true,
+              x: secondScreen.x,
+              y: secondScreen.y,
+              gesture: secondPose.pose,
+            };
+          } else {
+            handStreamRef.current.secondary.visible = false;
+          }
+
+          // Smooth primary hand stream for Gesture Play overlays
+          const prevPrimary = handStreamRef.current.primary;
+          const smoothX = prevPrimary.visible
+            ? prevPrimary.x + (primaryScreen.x - prevPrimary.x) * 0.42
+            : primaryScreen.x;
+          const smoothY = prevPrimary.visible
+            ? prevPrimary.y + (primaryScreen.y - prevPrimary.y) * 0.42
+            : primaryScreen.y;
+          if (currentGesture !== prevPrimary.gesture && currentGesture !== "none") {
+            handStreamRef.current.gestureSeq += 1;
+          }
+          handStreamRef.current.primary = {
+            visible: true,
+            x: smoothX,
+            y: smoothY,
+            gesture: currentGesture,
+          };
+          reportGesture(currentGesture, allHands.length);
+
+          // Trigger playful character reactions to expressive gestures
+          if (currentGesture === "two-hand" && now - lastGroupCheerRef.current > 2400) {
+            lastGroupCheerRef.current = now;
+            playCelebration();
+            api.objects.forEach((obj) => {
+              if (obj.userData.kind === "creature") {
+                obj.userData.reactionUntil = now + 950;
+                obj.userData.jumpVelocity = Math.max(obj.userData.jumpVelocity || 0, 4.1);
+              }
+            });
+            setMessage("Two hands! Everyone jumps together!");
+          } else if (
+            (currentGesture === "swipe-left" || currentGesture === "swipe-right") &&
+            now - lastGroupCheerRef.current > 900
+          ) {
+            lastGroupCheerRef.current = now;
+            playChime(currentGesture === "swipe-right" ? 587.33 : 440);
+            const focus = findCreature(api, api.selectedCreatureId);
+            if (focus) {
+              focus.userData.reactionUntil = now + 800;
+              focus.userData.jumpVelocity = Math.max(focus.userData.jumpVelocity || 0, 3.8);
+            }
+          } else if (
+            currentGesture === "open-palm" &&
+            !handDrag.current &&
+            now - lastGroupCheerRef.current > 2200
+          ) {
+            lastGroupCheerRef.current = now;
+            const focus = findCreature(api, api.selectedCreatureId);
+            if (focus) {
+              focus.userData.reactionUntil = now + 700;
+              focus.userData.jumpVelocity = Math.max(focus.userData.jumpVelocity || 0, 2.9);
+            }
+          }
+
+          // Project pinch/palm midpoint onto the 3D floor plane
+          const pointer = new THREE.Vector2(smoothX * 2 - 1, 1 - smoothY * 2);
           const raycaster = new THREE.Raycaster();
-
-
-
-
-
-
-
           raycaster.setFromCamera(pointer, api.camera);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          // Intersect the actual 3D floor instead of using fixed multipliers.
-
-
-
-
-
-
-
-          const floor = new THREE.Plane(
-
-
-
-
-
-
-
-            new THREE.Vector3(0, 1, 0),
-
-
-
-
-
-
-
-            0
-
-
-
-
-
-
-
-          );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+          const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
           const floorPoint = new THREE.Vector3();
+          const hasFloorPoint = raycaster.ray.intersectPlane(floorPlane, floorPoint);
 
-
-
-
-
-
-
-          const hasFloorPoint = raycaster.ray.intersectPlane(
-
-
-
-
-
-
-
-            floor,
-
-
-
-
-
-
-
-            floorPoint
-
-
-
-
-
-
-
-          );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          // Hysteresis: easier to maintain a pinch than to accidentally start one.
-
-
-
-
-
-
-
-          const pinch = handDrag.current
-
-
-
-
-
-
-
-            ? pinchDistance < 0.085
-
-
-
-
-
-
-
-            : pinchDistance < 0.055;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+          const pinch = primaryPose.pinch;
 
           if (hasFloorPoint) {
-
-
-
-
-
-
-
-            api.handCursor.visible = true;
-
-
-
-
-
-
-
+            api.handWorldPosition = {
+              x: floorPoint.x,
+              y: 0,
+              z: floorPoint.z,
+            };
+            api.handCursor.visible = experienceRef.current === "world";
             api.handCursor.position.set(floorPoint.x, 0, floorPoint.z);
-
-
-
-
-
-
-
             api.cursorRing.material.color.setHex(
-
-
-
-
-
-
-
-              pinch ? 0xffb45e : 0x65e6bd
-
-
-
-
-
-
-
+              pinch ? 0xd9f27a : allHands.length >= 2 ? 0x8ec5ff : 0xe77c61,
             );
-
-
-
-
-
-
-
-            api.cursorRing.scale.setScalar(pinch ? 1.22 : 1);
-
-
-
-
-
-
-
+            api.cursorRing.scale.setScalar(pinch ? 1.24 : 1);
           } else {
-
-
-
-
-
-
-
+            api.handWorldPosition = null;
             api.handCursor.visible = false;
-
-
-
-
-
-
-
           }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          if (pinch && !handDrag.current && hasFloorPoint) {
-
-
-
-
-
-
-
-            // Select the actual object underneath the pinch position.
-
-
-
-
-
-
-
+          // Only run grab/drag/throw inside the Living World view
+          if (experienceRef.current === "world" && pinch && !handDrag.current && hasFloorPoint) {
             const hits = raycaster.intersectObjects(api.objects, true);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             let nearest = null;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             if (hits.length) {
-
-
-
-
-
-
-
               let candidate = hits[0].object;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
               while (candidate.parent && !api.objects.includes(candidate)) {
-
-
-
-
-
-
-
                 candidate = candidate.parent;
-
-
-
-
-
-
-
               }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-              if (api.objects.includes(candidate)) {
-
-
-
-
-
-
-
-                nearest = candidate;
-
-
-
-
-
-
-
-              }
-
-
-
-
-
-
-
+              if (api.objects.includes(candidate)) nearest = candidate;
             }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
             if (nearest) {
-
-
-
-
-
-
-
               handDrag.current = {
-
-
-
-
-
-
-
                 target: nearest,
-
-
-
-
-
-
-
                 offsetX: nearest.position.x - floorPoint.x,
-
-
-
-
-
-
-
                 offsetZ: nearest.position.z - floorPoint.z,
-
-
-
-
-
-
-
+                lastX: nearest.position.x,
+                lastZ: nearest.position.z,
+                lastT: now,
+                vx: 0,
+                vz: 0,
+                moved: false,
               };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
               const bounds = new THREE.Box3().setFromObject(nearest);
-
-
-
-
-
-
-
               const objectSize = new THREE.Vector3();
-
-
-
-
-
-
-
               bounds.getSize(objectSize);
-
-
-
-
-
-
-
-              const haloRadius =
-
-
-
-
-
-
-
-                Math.max(objectSize.x, objectSize.z) * 0.58 + 0.18;
-
-
-
-
-
-
-
+              const haloRadius = Math.max(objectSize.x, objectSize.z) * 0.58 + 0.18;
               api.selectionHalo.scale.set(haloRadius, 1, haloRadius);
-
-
-
-
-
-
-
               api.selectionHalo.visible = true;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-              nearest.userData.reactionUntil = performance.now() + 900;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+              nearest.userData.reactionUntil = now + 900;
               if (nearest.userData.kind === "creature") {
-
-
-
-
-
-
-
+                cancelCharacterInteraction(api, nearest);
                 nearest.userData.jumpVelocity =
-
-
-
-
-
-
-
                   nearest.userData.creatureId === "bunny" ? 4.8 : 3.7;
-
-
-
-
-
-
-
               } else {
-
-
-
-
-
-
-
-                nearest.userData.vy = Math.max(
-
-
-
-
-
-
-
-                  nearest.userData.vy || 0,
-
-
-
-
-
-
-
-                  2.8
-
-
-
-
-
-
-
-                );
-
-
-
-
-
-
-
+                nearest.userData.vy = Math.max(nearest.userData.vy || 0, 2.8);
               }
+              updateStatus("Pinch · Moving object");
+            }
+          }
 
+          if (experienceRef.current === "world" && pinch && handDrag.current && hasFloorPoint) {
+            const drag = handDrag.current;
+            const target = drag.target;
+            const desiredX = THREE.MathUtils.clamp(floorPoint.x + drag.offsetX, -5, 5);
+            const desiredZ = THREE.MathUtils.clamp(floorPoint.z + drag.offsetZ, -3.5, 3.5);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-              updateStatus("Object grabbed · move your pinched fingers");
-
-
-
-
-
-
-
+            if (Math.hypot(desiredX - target.position.x, desiredZ - target.position.z) > 0.02) {
+              drag.moved = true;
             }
 
-
-
-
-
-
-
-          }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          if (pinch && handDrag.current && hasFloorPoint) {
-
-
-
-
-
-
-
-            const drag = handDrag.current;
-
-
-
-
-
-
-
-            const target = drag.target;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            // Preserve the initial grab offset to prevent snapping.
-
-
-
-
-
-
-
-            const desiredX = THREE.MathUtils.clamp(
-
-
-
-
-
-
-
-              floorPoint.x + drag.offsetX,
-
-
-
-
-
-
-
-              -5,
-
-
-
-
-
-
-
-              5
-
-
-
-
-
-
-
-            );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            const desiredZ = THREE.MathUtils.clamp(
-
-
-
-
-
-
-
-              floorPoint.z + drag.offsetZ,
-
-
-
-
-
-
-
-              -3.5,
-
-
-
-
-
-
-
-              3.5
-
-
-
-
-
-
-
-            );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            // Smooth tracking without excessive lag.
-
-
-
-
-
-
-
+            const prevX = target.position.x;
+            const prevZ = target.position.z;
             target.position.x += (desiredX - target.position.x) * 0.42;
-
-
-
-
-
-
-
             target.position.z += (desiredZ - target.position.z) * 0.42;
 
+            const dtSec = Math.max(0.016, (now - drag.lastT) / 1000);
+            drag.vx = THREE.MathUtils.clamp((target.position.x - prevX) / dtSec, -8, 8);
+            drag.vz = THREE.MathUtils.clamp((target.position.z - prevZ) / dtSec, -8, 8);
+            drag.lastX = target.position.x;
+            drag.lastZ = target.position.z;
+            drag.lastT = now;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-            updateStatus("Pinch detected · moving object");
-
-
-
-
-
-
-
+            updateStatus(GESTURE_LABELS.pinch);
           } else if (!pinch && handDrag.current) {
-
-
-
-
-
-
-
+            const drag = handDrag.current;
+            const releasedObject = drag.target;
+            if (releasedObject.userData.kind === "creature") {
+              releasedObject.userData.homeX = releasedObject.position.x;
+              releasedObject.userData.homeZ = releasedObject.position.z;
+            } else {
+              // Apply throw momentum on release
+              releasedObject.userData.vx = (drag.vx || 0) * 0.55;
+              releasedObject.userData.vz = (drag.vz || 0) * 0.55;
+              if (Math.hypot(drag.vx || 0, drag.vz || 0) > 1.2) {
+                releasedObject.userData.vy = Math.max(releasedObject.userData.vy || 0, 2.4);
+              }
+            }
             handDrag.current = null;
-
-
-
-
-
-
-
+            queueWorldSave();
             api.selectionHalo.visible = false;
-
-
-
-
-
-
-
             updateStatus("Object released");
-
-
-
-
-
-
-
+            if (
+              releasedObject.userData.kind === "toy" &&
+              drag.moved &&
+              experienceRef.current === "world" &&
+              startTikuHop(api, api.reducedMotion.matches)
+            ) {
+              setMessage("Tiku hops over to nudge the nearest plaything.");
+            }
           } else if (!handDrag.current) {
-
-
-
-
-
-
-
-            updateStatus("Hand detected · pinch an object to grab");
-
-
-
-
-
-
-
+            updateStatus(GESTURE_LABELS[currentGesture] || "Hand detected");
           }
-
-
-
-
-
-
-
         } catch {
-
-
-
-
-
-
-
           updateStatus("Hand tracking paused");
-
-
-
-
-
-
-
         }
-
-
-
-
-
-
-
       };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
       detect();
-
-
-
-
-
-
-
     } catch (error) {
-
-
-
-
-
-
+      if (requestId !== trackingRequestId.current) return;
 
       console.error("Hand tracking setup:", error);
 
-
-
-
-
-
-
       updateStatus("Hand tracking could not load");
 
-
-
-
-
-
-
-      setMessage("Check your internet connection and try again. Touch and mouse still work.");
-
-
-
-
-
-
-
+      setMessage(
+        "Check your internet connection and try again. Touch and mouse still work.",
+      );
     } finally {
-
-
-
-
-
-
-
-      setTrackingLoading(false);
-
-
-
-
-
-
-
+      if (requestId === trackingRequestId.current) setTrackingLoading(false);
     }
-
-
-
-
-
-
-
-  }, [startCamera, updateStatus]);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  }, [queueWorldSave, startCamera, updateStatus]);
 
   useEffect(() => {
-
-
-
-
-
-
-
     return () => {
-
-
-
-
-
-
+      cameraRequestId.current += 1;
+      trackingRequestId.current += 1;
 
       if (trackingFrame.current) cancelAnimationFrame(trackingFrame.current);
 
-
-
-
-
-
-
       if (handTask.current) handTask.current.close();
 
-
-
-
-
-
-
-      if (cameraStream.current) cameraStream.current.getTracks().forEach((track) => track.stop());
-
-
-
-
-
-
-
+      if (cameraStream.current)
+        cameraStream.current.getTracks().forEach((track) => track.stop());
     };
-
-
-
-
-
-
-
   }, []);
 
+  const toggleCamera = useCallback(() => {
+    if (cameraOn || mode === "camera" || cameraRequest.current !== null) {
+      stopCamera();
+      setActivePanel(null);
+      return;
+    }
 
+    startCamera();
+  }, [cameraOn, mode, startCamera, stopCamera]);
 
-
-
-
-
-
-
-
-
-
-
-
+  const toggleHandTracking = useCallback(() => {
+    if (trackingOn) stopCamera();
+    else startHandTracking();
+  }, [startHandTracking, stopCamera, trackingOn]);
 
   const chosen = CREATURES.find((item) => item.id === selected) || CREATURES[0];
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  // Star Catcher target lifecycle
-
-
-
-
-
-
-
-  const removeStarTarget = () => {
-
-
-
-
-
-
-
-    const game = gameRef.current;
-
-
-
-
-
-
-
+  const triggerCreatureReaction = useCallback((creatureId) => {
     const api = sceneApi.current;
-
-
-
-
-
-
-
-    if (game.target && api) {
-
-
-
-
-
-
-
-      api.scene.remove(game.target);
-
-
-
-
-
-
-
-      game.target.traverse((child) => {
-
-
-
-
-
-
-
-        if (child.geometry) child.geometry.dispose();
-
-
-
-
-
-
-
-        if (child.material) {
-
-
-
-
-
-
-
-          if (Array.isArray(child.material)) {
-
-
-
-
-
-
-
-            child.material.forEach((material) => material.dispose());
-
-
-
-
-
-
-
-          } else {
-
-
-
-
-
-
-
-            child.material.dispose();
-
-
-
-
-
-
-
-          }
-
-
-
-
-
-
-
-        }
-
-
-
-
-
-
-
-      });
-
-
-
-
-
-
-
-    }
-
-
-
-
-
-
-
-    game.target = null;
-
-
-
-
-
-
-
-  };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const spawnStarTarget = () => {
-
-
-
-
-
-
-
-    const api = sceneApi.current;
-
-
-
-
-
-
-
     if (!api) return;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    removeStarTarget();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const target = new THREE.Group();
-
-
-
-
-
-
-
-    const starMaterial = new THREE.MeshStandardMaterial({
-
-
-
-
-
-
-
-      color: 0xffc857,
-
-
-
-
-
-
-
-      emissive: 0xe99a25,
-
-
-
-
-
-
-
-      emissiveIntensity: 0.45,
-
-
-
-
-
-
-
-      metalness: 0.12,
-
-
-
-
-
-
-
-      roughness: 0.35
-
-
-
-
-
-
-
-    });
-
-
-
-
-
-
-
-    const ringMaterial = new THREE.MeshBasicMaterial({
-
-
-
-
-
-
-
-      color: 0xffe4a0,
-
-
-
-
-
-
-
-      transparent: true,
-
-
-
-
-
-
-
-      opacity: 0.8
-
-
-
-
-
-
-
-    });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const star = new THREE.Mesh(
-
-
-
-
-
-
-
-      new THREE.OctahedronGeometry(0.28, 1),
-
-
-
-
-
-
-
-      starMaterial
-
-
-
-
-
-
-
+    const creature = findCreature(api, creatureId);
+    if (!creature) return;
+    creature.userData.reactionUntil = performance.now() + 950;
+    creature.userData.jumpVelocity = Math.max(
+      creature.userData.jumpVelocity || 0,
+      creatureId === "bunny" ? 4.6 : 3.2,
     );
-
-
-
-
-
-
-
-    star.position.y = 0.82;
-
-
-
-
-
-
-
-    star.scale.set(1, 1.25, 0.55);
-
-
-
-
-
-
-
-    target.add(star);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const ring = new THREE.Mesh(
-
-
-
-
-
-
-
-      new THREE.TorusGeometry(0.43, 0.035, 8, 36),
-
-
-
-
-
-
-
-      ringMaterial
-
-
-
-
-
-
-
-    );
-
-
-
-
-
-
-
-    ring.rotation.x = Math.PI / 2;
-
-
-
-
-
-
-
-    ring.position.y = 0.42;
-
-
-
-
-
-
-
-    target.add(ring);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    target.position.set(
-
-
-
-
-
-
-
-      (Math.random() - 0.5) * 8,
-
-
-
-
-
-
-
-      0,
-
-
-
-
-
-
-
-      (Math.random() - 0.5) * 5
-
-
-
-
-
-
-
-    );
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    api.scene.add(target);
-
-
-
-
-
-
-
-    gameRef.current.target = target;
-
-
-
-
-
-
-
-  };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const startStarCatcher = () => {
-
-
-
-
-
-
-
-    if (!sceneApi.current) {
-
-
-
-
-
-
-
-      setMessage("Your playground is still loading. Try again in a moment.");
-
-
-
-
-
-
-
-      return;
-
-
-
-
-
-
-
+  }, []);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (typeof window !== "undefined") {
+      window.scrollTo({
+        top: 0,
+        behavior: prefersReduced ? "auto" : "smooth",
+      });
+    }
+  }, [experience]);
+
+  useEffect(() => {
+    const keepsCamera = experience === "world" || experience === "gestures";
+    if (experience === "world") return;
+
+    const activePointerObject = pointerDrag.current?.target;
+    if (activePointerObject?.userData.kind === "creature") {
+      activePointerObject.userData.homeX = activePointerObject.position.x;
+      activePointerObject.userData.homeZ = activePointerObject.position.z;
+    }
+    if (pointerDrag.current) queueWorldSave();
+    pointerDrag.current = null;
+    groundTap.current = null;
+    if (sceneApi.current?.renderer) {
+      sceneApi.current.renderer.domElement.style.cursor = "default";
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    const game = gameRef.current;
-
-
-
-
-
-
-
-    game.active = true;
-
-
-
-
-
-
-
-    game.paused = false;
-
-
-
-
-
-
-
-    game.seconds = 60;
-
-
-
-
-
-
-
-    game.score = 0;
-    game.nextCollectAt = 0;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    setGameScore(0);
-
-
-
-
-
-
-
-    setGameTime(60);
-
-
-
-
-
-
-
-    setGameStatus("playing");
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    spawnStarTarget();
-
-
-
-
-
-
-
-    setMessage("Star Catcher started! Move your creatures and toys to collect stars.");
-
-
-
-
-
-
-
-  };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const pauseStarCatcher = () => {
-
-
-
-
-
-
-
-    const game = gameRef.current;
-
-
-
-
-
-
-
-    if (game.active) {
-
-
-
-
-
-
-
-      game.active = false;
-
-
-
-
-
-
-
-      game.paused = true;
-
-
-
-
-
-
-
-      setGameStatus("paused");
-
-
-
-
-
-
-
-      setMessage("Star Catcher paused.");
-
-
-
-
-
-
-
-    } else if (game.paused) {
-
-
-
-
-
-
-
-      game.active = true;
-
-
-
-
-
-
-
-      game.paused = false;
-
-
-
-
-
-
-
-      setGameStatus("playing");
-
-
-
-
-
-
-
-      setMessage("Back in the game. Catch those stars!");
-
-
-
-
-
-
-
+    if (
+      !keepsCamera &&
+      (cameraStream.current ||
+        cameraRequest.current !== null ||
+        handTask.current ||
+        trackingFrame.current ||
+        cameraOn ||
+        trackingOn ||
+        mode === "camera")
+    ) {
+      stopCamera();
     }
+  }, [
+    cameraOn,
+    experience,
+    mode,
+    queueWorldSave,
+    stopCamera,
+    trackingOn,
+  ]);
 
-
-
-
-
-
-
+  const greetCreature = (creatureId) => {
+    setSelected(creatureId);
+    triggerCreatureReaction(creatureId);
+    const friend = CREATURES.find((item) => item.id === creatureId);
+    if (friend) setMessage(`${friend.name} waves hello!`);
   };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  const resetStarCatcher = () => {
-
-
-
-
-
-
-
-    const game = gameRef.current;
-
-
-
-
-
-
-
-    game.active = false;
-
-
-
-
-
-
-
-    game.paused = false;
-
-
-
-
-
-
-
-    game.seconds = 60;
-
-
-
-
-
-
-
-    game.score = 0;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    removeStarTarget();
-
-
-
-
-
-
-
-    setGameScore(0);
-
-
-
-
-
-
-
-    setGameTime(60);
-
-
-
-
-
-
-
-    setGameStatus("idle");
-
-
-
-
-
-
-
-    setMessage("Star Catcher is ready. Start when you are!");
-
-
-
-
-
-
-
+  const openCompanionForCreature = (creatureId) => {
+    setSelected(creatureId);
+    triggerCreatureReaction(creatureId);
+    navigateExperience("companion");
   };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+  const persistenceNotices = [
+    persistenceNotice,
+    progressStore.getPersistenceNotice(),
+    studioState.notice,
+  ].filter(Boolean);
 
   return (
-
-
-
-
-
-
-
-    <main className="app-shell">
-
-
-
-
-
-
-
-      <header className="topbar">
-
-
-
-
-
-
-
-        <a className="brand" href="#home" aria-label="MoveSync home">
-
-
-
-
-
-
-
-          <span className="brand-icon">m</span>
-
-
-
-
-
-
-
-          <span>movesync<span className="brand-dot">.</span></span>
-
-
-
-
-
-
-
-        </a>
-
-
-
-
-
-
-
-        <div className="top-center"><span className="live-dot" /> YOUR INTERACTIVE PLAYGROUND</div>
-
-
-
-
-
-
-
-        <div className="top-right">
-
-
-
-
-
-
-
-          <span className="save-label"><span className="tiny-dot" /> SESSION READY</span>
-
-
-
-
-
-
-
-          <div className="avatar">M</div>
-
-
-
-
-
-
-
-        </div>
-
-
-
-
-
-
-
-      </header>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      <section className="workspace">
-
-
-
-
-
-
-
-        <aside className="left-panel">
-
-
-
-
-
-
-
-          <div className="eyebrow">THE PLAYGROUND</div>
-
-
-
-
-
-
-
-          <h1>Make a little<br /><em>magic.</em></h1>
-
-
-
-
-
-
-
-          <p className="intro">A world that moves with you. Meet your creatures, play with objects, and let your hands lead the way.</p>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="section-label">YOUR WORLD</div>
-
-
-
-
-
-
-
-          <div className="mode-switch">
-
-
-
-
-
-
-
-            <button className={mode === "world" ? "mode active" : "mode"} onClick={() => setMode("world")}>
-
-
-
-
-
-
-
-              <span className="mode-icon">◈</span><span><b>Virtual world</b><small>Explore the space</small></span>
-
-
-
-
-
-
-
-            </button>
-
-
-
-
-
-
-
-            <button className={mode === "camera" ? "mode active" : "mode"} onClick={() => { if (cameraOn) setMode("camera"); else startCamera(); }}>
-
-
-
-
-
-
-
-              <span className="mode-icon">◎</span><span><b>Camera world</b><small>Play in your space</small></span>
-
-
-
-
-
-
-
-            </button>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="section-label creatures-heading">MEET YOUR CREATURES <span>03</span></div>
-
-
-
-
-
-
-
-          <div className="creature-list">
-
-
-
-
-
-
-
-            {CREATURES.map((creature, index) => (
-
-
-
-
-
-
-
-              <button key={creature.id} className={selected === creature.id ? "creature-card selected" : "creature-card"} onClick={() => { setSelected(creature.id); setMessage(`${creature.name} says hello!`); }}>
-
-
-
-
-
-
-
-                <span className={`creature-thumb creature-${creature.id}`}><i>{["●", "◡", "▪"][index]}</i></span>
-
-
-
-
-
-
-
-                <span className="creature-info"><b>{creature.name}</b><small>{creature.description}</small></span>
-
-
-
-
-
-
-
-                <span className="creature-arrow">↗</span>
-
-
-
-
-
-
-
-              </button>
-
-
-
-
-
-
-
-            ))}
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="sidebar-note">
-
-
-
-
-
-
-
-            <span className="sparkle">✳</span>
-
-
-
-
-
-
-
-            <div><b>Little tip</b><p>Try pinching your thumb and index finger to pick things up.</p></div>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-        </aside>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        <section className="stage-column">
-
-
-
-
-
-
-
-          <div className="stage-heading">
-
-
-
-
-
-
-
-            <div><div className="eyebrow">LIVE SCENE / 01</div><h2>{mode === "world" ? "Your little universe" : "Your camera world"}</h2></div>
-
-
-
-
-
-
-
-            <div className="stage-tools">
-
-
-
-
-
-
-
-              <span className="object-count">{String(objectCount).padStart(2, "0")} OBJECTS</span>
-
-
-
-
-
-
-
-              <button className="icon-button" title="Reset playground" onClick={clearPlayground}>↺</button>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className={`stage ${mode === "camera" ? "camera-stage" : ""}`}>
-
-
-
-
-
-
-
-            <video ref={videoRef} className="camera-video" autoPlay muted playsInline />
-
-
-
-
-
-
-
-            <div className="scene-mount" ref={mountRef} />
-
-
-
-
-
-
-
-            <div className="stage-topline"><span className="stage-chip"><i /> {mode === "camera" ? "CAMERA OVERLAY" : "WORLD MODE"}</span><span className="stage-coordinates">SPACE 01 — OPEN PLAY</span></div>
-
-
-
-
-
-
-
-            <div className="stage-bottomline">
-
-
-
-
-
-
-
-              <span className="status-pill"><i className={handSeen ? "status-live" : ""} />{status}</span>
-
-
-
-
-
-
-
-              <span className="drag-hint">DRAG TO MOVE <b>↗</b></span>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-            {mode === "camera" && !cameraOn && <div className="camera-placeholder"><span>◎</span><b>Your camera world</b><p>Turn on your camera to bring the playground into your space.</p><button className="primary-button" onClick={startCamera}>Enable camera</button></div>}
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="scene-caption"><span className="caption-sparkle">✳</span><span>{message}</span><span className="caption-right">MADE FOR CURIOUS MINDS</span></div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="control-dock">
-
-
-
-
-
-
-
-            <div className="dock-group">
-
-
-
-
-
-
-
-              <span className="dock-label">CREATE</span>
-
-
-
-
-
-
-
-              <button className={activeTool === "creatures" ? "dock-button active" : "dock-button"} onClick={() => setActiveTool("creatures")}><span>♧</span> Creatures</button>
-
-
-
-
-
-
-
-              <button className={activeTool === "objects" ? "dock-button active" : "dock-button"} onClick={() => setActiveTool("objects")}><span>◇</span> Objects</button>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-            <div className="dock-divider" />
-
-
-
-
-
-
-
-            <div className="dock-group gesture-group">
-
-
-
-
-
-
-
-              <span className="dock-label">INTERACTION</span>
-
-
-
-
-
-
-
-              <button className="gesture-button" onClick={trackingOn ? stopCamera : startHandTracking} disabled={trackingLoading}>
-
-
-
-
-
-
-
-                <span className="hand-symbol">☝</span>
-
-
-
-
-
-
-
-                <span><b>{trackingLoading ? "Loading..." : trackingOn ? "Hand tracking on" : "Use hand gestures"}</b><small>{trackingOn ? "Pinch to grab" : "Camera required"}</small></span>
-
-
-
-
-
-
-
-                <i className={trackingOn ? "toggle on" : "toggle"} />
-
-
-
-
-
-
-
-              </button>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-            <div className="dock-divider" />
-
-
-
-
-
-
-
-            <button className="camera-action" onClick={cameraOn ? stopCamera : startCamera}><span>◎</span>{cameraOn ? "Turn camera off" : "Turn camera on"}</button>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="mobile-create">
-
-
-
-
-
-
-
-            <button onClick={() => setActiveTool("creatures")}>Creatures</button>
-
-
-
-
-
-
-
-            <button onClick={() => setActiveTool("objects")}>Objects</button>
-
-
-
-
-
-
-
-            <button onClick={cameraOn ? stopCamera : startCamera}>{cameraOn ? "Camera off" : "Camera on"}</button>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-        </section>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        <aside className="right-panel">
-
-
-
-
-
-
-
-          <div className="right-heading"><div className="eyebrow">CREATIVE TOOLS</div><span className="tool-count">01 / 02</span></div>
-
-
-
-
-
-
-
-          <div className="tool-card">
-
-
-
-
-
-
-
-            <div className="tool-card-top"><span className="tool-icon">✳</span><span className="tool-kicker">PLAY MODE</span></div>
-
-
-
-
-
-
-
-            <h3>{activeTool === "creatures" ? "Bring a friend." : "Make something."}</h3>
-
-
-
-
-
-
-
-            <p>{activeTool === "creatures" ? "Add a new character to your little world." : "Drop playful shapes into the scene and move them around."}</p>
-
-
-
-
-
-
-
-            {activeTool === "creatures" ? (
-
-
-
-
-
-
-
-              <div className="add-list">
-
-
-
-
-
-
-
-                {CREATURES.map((creature) => <button key={creature.id} onClick={() => addCreature(creature.id)}><span className={`mini-creature mini-${creature.id}`} /> <span>{creature.name}</span><b>+</b></button>)}
-
-
-
-
-
-
-
-              </div>
-
-
-
-
-
-
-
-            ) : (
-
-
-
-
-
-
-
-              <div className="shape-list">
-
-
-
-
-
-
-
-                <button onClick={() => addToy("sphere")}><span className="shape-ball" />Sphere <b>+</b></button>
-
-
-
-
-
-
-
-                <button onClick={() => addToy("box")}><span className="shape-box" />Cube <b>+</b></button>
-
-
-
-
-
-
-
-                <button onClick={() => addToy("ring")}><span className="shape-ring" />Ring <b>+</b></button>
-
-
-
-
-
-
-
-              </div>
-
-
-
-
-
-
-
-            )}
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="tool-card studio-card">
-
-
-
-
-
-
-
-            <div className="tool-card-top">
-
-
-
-
-
-
-
-              <span className="tool-icon">✳</span>
-
-
-
-
-
-
-
-              <span className="tool-kicker">CREATIVE STUDIO</span>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-            <h3>Make it yours.</h3>
-
-
-
-
-
-
-
-            <p>Change your creature, plaything and world appearance.</p>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <label className="studio-field">
-
-
-
-
-
-
-
-              <span>CREATURE / TOY COLOUR</span>
-
-
-
-
-
-
-
-              <input
-
-
-
-
-
-
-
-                type="color"
-
-
-
-
-
-
-
-                value={studioColor}
-
-
-
-
-
-
-
-                onChange={(event) => setStudioColor(event.target.value)}
-
-
-
-
-
-
-
-                aria-label="Choose creature and toy colour"
-
-
-
-
-
-
-
-              />
-
-
-
-
-
-
-
-            </label>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <div className="studio-swatches">
-
-
-
-
-
-
-
-              {["#91d8bd", "#f0b5c4", "#f2c879", "#91b9e7", "#b6a0e0", "#f3a88e"].map((color) => (
-
-
-
-
-
-
-
-                <button
-
-
-
-
-
-
-
-                  key={color}
-
-
-
-
-
-
-
-                  type="button"
-
-
-
-
-
-
-
-                  className={studioColor === color ? "studio-swatch active" : "studio-swatch"}
-
-
-
-
-
-
-
-                  style={{ backgroundColor: color }}
-
-
-
-
-
-
-
-                  onClick={() => setStudioColor(color)}
-
-
-
-
-
-
-
-                  aria-label={"Set colour " + color}
-
-
-
-
-
-
-
-                  title={color}
-
-
-
-
-
-
-
-                />
-
-
-
-
-
-
-
-              ))}
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <label className="studio-field studio-range">
-
-
-
-
-
-
-
-              <span>LATEST TOY SIZE</span>
-
-
-
-
-
-
-
-              <b>{studioScale.toFixed(2)}×</b>
-
-
-
-
-
-
-
-              <input
-
-
-
-
-
-
-
-                type="range"
-
-
-
-
-
-
-
-                min="0.65"
-
-
-
-
-
-
-
-                max="1.6"
-
-
-
-
-
-
-
-                step="0.05"
-
-
-
-
-
-
-
-                value={studioScale}
-
-
-
-
-
-
-
-                onChange={(event) => setStudioScale(Number(event.target.value))}
-
-
-
-
-
-
-
-              />
-
-
-
-
-
-
-
-            </label>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <div className="studio-field">
-
-
-
-
-
-
-
-              <span>WORLD ENVIRONMENT</span>
-
-
-
-
-
-
-
-              <div className="environment-options">
-
-
-
-
-
-
-
-                {Object.entries(ENVIRONMENTS).map(([key, preset]) => (
-
-
-
-
-
-
-
-                  <button
-
-
-
-
-
-
-
-                    key={key}
-
-
-
-
-
-
-
-                    type="button"
-
-
-
-
-
-
-
-                    className={environment === key ? "environment-button active" : "environment-button"}
-
-
-
-
-
-
-
-                    onClick={() => setEnvironment(key)}
-
-
-
-
-
-
-
-                  >
-
-
-
-
-
-
-
-                    {preset.name}
-
-
-
-
-
-
-
-                  </button>
-
-
-
-
-
-
-
-                ))}
-
-
-
-
-
-
-
-              </div>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="tool-card gesture-card">
-
-
-
-
-
-
-
-            <div className="tool-card-top"><span className="tool-icon hand-card-icon">☝</span><span className="tool-kicker">NATURAL CONTROL</span></div>
-
-
-
-
-
-
-
-            <h3>Move with a pinch.</h3>
-
-
-
-
-
-
-
-            <p>Your hands become the controller. No extra hardware, no complicated setup.</p>
-
-
-
-
-
-
-
-            <div className="gesture-steps">
-
-
-
-
-
-
-
-              <div><span>01</span><i>☝</i><p>Show your hand</p></div>
-
-
-
-
-
-
-
-              <div><span>02</span><i>⌁</i><p>Pinch to grab</p></div>
-
-
-
-
-
-
-
-              <div><span>03</span><i>✳</i><p>Move and release</p></div>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-            <button className="outline-button" onClick={trackingOn ? stopCamera : startHandTracking}>{trackingOn ? "Stop hand control" : "Try hand control"} <span>↗</span></button>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="tool-card star-catcher-card">
-
-
-
-
-
-
-
-            <div className="tool-card-top">
-
-
-
-
-
-
-
-              <span className="tool-icon">✦</span>
-
-
-
-
-
-
-
-              <span className="tool-kicker">MINI GAME / 01</span>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-            <h3>Star Catcher.</h3>
-
-
-
-
-
-
-
-            <p>Guide your creatures and toys into floating stars. Collect as many as you can before time runs out.</p>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <div className="star-game-stats">
-
-
-
-
-
-
-
-              <div>
-
-
-
-
-
-
-
-                <span>STARS</span>
-
-
-
-
-
-
-
-                <strong>{gameScore}</strong>
-
-
-
-
-
-
-
-              </div>
-
-
-
-
-
-
-
-              <div>
-
-
-
-
-
-
-
-                <span>TIME LEFT</span>
-
-
-
-
-
-
-
-                <strong className={gameTime <= 10 ? "star-time-warning" : ""}>{gameTime}s</strong>
-
-
-
-
-
-
-
-              </div>
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <div className="star-game-progress">
-
-
-
-
-
-
-
-              <span style={{ width: ((60 - gameTime) / 60 * 100) + "%" }} />
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            {gameStatus === "playing" ? (
-
-
-
-
-
-
-
-              <button className="star-game-primary" onClick={pauseStarCatcher}>Pause game</button>
-
-
-
-
-
-
-
-            ) : gameStatus === "paused" ? (
-
-
-
-
-
-
-
-              <button className="star-game-primary" onClick={pauseStarCatcher}>Resume game</button>
-
-
-
-
-
-
-
-            ) : (
-
-
-
-
-
-
-
-              <button className="star-game-primary" onClick={startStarCatcher}>
-
-
-
-
-
-
-
-                {gameStatus === "finished" ? "Play again" : "Start Star Catcher"}
-
-
-
-
-
-
-
-              </button>
-
-
-
-
-
-
-
-            )}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            {gameStatus !== "idle" && (
-
-
-
-
-
-
-
-              <button className="star-game-reset" onClick={resetStarCatcher}>Reset game</button>
-
-
-
-
-
-
-
-            )}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            <div className="star-game-hint">
-
-
-
-
-
-
-
-              {gameStatus === "playing"
-
-
-
-
-
-
-
-                ? "Move anything in the playground into the glowing star."
-
-
-
-
-
-
-
-                : gameStatus === "paused"
-
-
-
-
-
-
-
-                ? "Your game is paused."
-
-
-
-
-
-
-
-                : gameStatus === "finished"
-
-
-
-
-
-
-
-                ? "Final score: " + gameScore + " stars."
-
-
-
-
-
-
-
-                : "60 seconds. Every creature and toy can collect a star."}
-
-
-
-
-
-
-
-            </div>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-          <div className="selected-card">
-
-
-
-
-
-
-
-            <div className="selected-label">CURRENTLY SELECTED</div>
-
-
-
-
-
-
-
-            <div className="selected-row"><span className={`selected-orb orb-${chosen.id}`} /><div><b>{chosen.name}</b><small>{chosen.type} · Your companion</small></div><span className="selected-check">✓</span></div>
-
-
-
-
-
-
-
-          </div>
-
-
-
-
-
-
-
-        </aside>
-
-
-
-
-
-
-
-      </section>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-      <footer className="footer"><span>© 2026 MOVESYNC STUDIO</span><span>MOVE A LITTLE. IMAGINE A LOT.</span><span>BUILT FOR PLAY <b>✳</b></span></footer>
-
-
-
-
-
-
-
-    </main>
-
-
-
-
-
-
-
+    <AppShell
+      experience={experience}
+      persistenceNotice={[...new Set(persistenceNotices)].join(" ")}
+    >
+      <FieldOverlay
+        previewMode={experience !== "world"}
+        sharedCameraVisible={experience === "world" || experience === "gestures"}
+        mode={mode}
+        cameraOn={cameraOn}
+        cameraPending={cameraRequest.current !== null}
+        trackingOn={trackingOn}
+        trackingLoading={trackingLoading}
+        onCameraToggle={toggleCamera}
+        onTrackingToggle={toggleHandTracking}
+        status={status}
+        handSeen={handSeen}
+        activeGesture={activeGesture}
+        environment={environment}
+        setEnvironment={setEnvironment}
+        selected={selected}
+        setSelected={setSelected}
+        chosen={chosen}
+        objectCount={objectCount}
+        activePanel={activePanel}
+        setActivePanel={setActivePanel}
+        message={message}
+        setMessage={setMessage}
+        addCreature={addCreature}
+        addToy={addToy}
+        studioColor={studioColor}
+        setStudioColor={setStudioColor}
+        studioScale={studioScale}
+        setStudioScale={setStudioScale}
+        studioCreations={studioState.creations}
+        activeStudioCreationId={activeStudioCreationId}
+        onSaveStudioCreation={saveStudioCreation}
+        onUpdateStudioCreation={updateStudioCreation}
+        onOpenStudioCreation={openStudioCreation}
+        onRemoveStudioCreation={deleteStudioCreation}
+        startCamera={startCamera}
+        resetLivingWorld={resetLivingWorld}
+        cameraVideoRef={videoRef}
+        sceneMountRef={mountRef}
+      />
+      <ExperienceScreen
+        experience={experience}
+        environmentName={(ENVIRONMENTS[environment] || ENVIRONMENTS.meadow).name}
+        environment={environment}
+        setEnvironment={setEnvironment}
+        selected={selected}
+        setSelected={setSelected}
+        chosen={chosen}
+        cameraOn={cameraOn}
+        trackingOn={trackingOn}
+        trackingLoading={trackingLoading}
+        activeGesture={activeGesture}
+        handStreamRef={handStreamRef}
+        onToggleCamera={toggleCamera}
+        onToggleTracking={toggleHandTracking}
+        message={message}
+        studioColor={studioColor}
+        setStudioColor={setStudioColor}
+        studioScale={studioScale}
+        setStudioScale={setStudioScale}
+        characterAppearances={characterAppearances}
+        studioCreations={studioState.creations}
+        activeStudioCreationId={activeStudioCreationId}
+        onSaveStudioCreation={saveStudioCreation}
+        onUpdateStudioCreation={updateStudioCreation}
+        onOpenStudioCreation={openStudioCreation}
+        onRemoveStudioCreation={deleteStudioCreation}
+        onClearActiveCreation={clearActiveStudioCreation}
+        onApplyToLivingWorld={applyStudioToWorld}
+        progressSnapshot={progressSnapshot}
+        onGreetCreature={greetCreature}
+        onReactCreature={triggerCreatureReaction}
+        onOpenCompanion={openCompanionForCreature}
+      />
+    </AppShell>
   );
-
-
-
-
-
-
-
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 export default App;
