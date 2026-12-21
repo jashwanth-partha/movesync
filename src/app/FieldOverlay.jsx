@@ -62,6 +62,8 @@ function FieldOverlay({
   mode,
   cameraOn,
   cameraPending,
+  cameraFacingMode,
+  onSwitchCamera,
   trackingOn,
   trackingLoading,
   onCameraToggle,
@@ -182,6 +184,23 @@ function FieldOverlay({
               </svg>
               <span>{cameraPending ? "Opening..." : cameraOn ? "Camera on" : "Camera"}</span>
             </button>
+            {cameraOn && (
+              <button
+                type="button"
+                className={`stage-ctrl-btn${cameraFacingMode === "environment" ? " is-rear" : ""}`}
+                aria-label="Switch camera"
+                disabled={cameraPending}
+                onClick={() => {
+                  playSelect();
+                  onSwitchCamera();
+                }}
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M13 7V5l-5 5 5 5v-2h2a7 7 0 1 0-2-14h-2V3l-5-5-5 5v2h2a7 7 0 1 0 2 14h2z" />
+                </svg>
+                <span>{cameraFacingMode === "environment" ? "Front camera" : "Rear camera"}</span>
+              </button>
+            )}
             <button
               type="button"
               className={`stage-ctrl-btn${trackingOn ? " is-gesture" : ""}`}
@@ -378,7 +397,7 @@ function FieldOverlay({
           {status}
         </span>
         <span className="world-message" aria-live="polite">{message}</span>
-        <span className="drag-hint">Drag to guide a friend · Pinch to lift</span>
+        <span className="drag-hint">Drag to guide a friend · Pinch to lift · Point to select · Fist to startle · Open palm to wave · Swipe to launch · Two hands to celebrate</span>
       </div>
 
       <div className="focus-bar">

@@ -34,6 +34,7 @@ import {
   getMotionScale,
   isCooldownReady,
 } from "./features/playground/scene/characterBehavior.mjs";
+import { createGestureInteractionController } from "./features/playground/scene/gestureInteractions.mjs";
 import {
   createDefaultLivingWorld,
   createLivingWorldObjectId,
@@ -391,6 +392,8 @@ function App() {
 
   const handDrag = useRef(null);
 
+  const gestureInteractionControllerRef = useRef(null);
+
   const lastHandTime = useRef(0);
 
   const handStreamRef = useRef({
@@ -413,6 +416,8 @@ function App() {
   );
 
   const [cameraOn, setCameraOn] = useState(false);
+
+  const [cameraFacingMode, setCameraFacingMode] = useState("user");
 
   const [trackingOn, setTrackingOn] = useState(false);
 
@@ -455,6 +460,16 @@ function App() {
 
   const experienceRef = useRef(experience);
   experienceRef.current = experience;
+
+  // Reset gesture interaction state when leaving the world experience so
+  // cooldowns and drag state don't leak into the next world visit.
+  useEffect(() => {
+    return () => {
+      if (gestureInteractionControllerRef.current) {
+        gestureInteractionControllerRef.current.reset();
+      }
+    };
+  }, [experience]);
 
   const [sceneReady, setSceneReady] = useState(false);
 
@@ -1032,6 +1047,13 @@ function App() {
 
     api.selectedCreatureId = loadedWorld.world.selected;
     sceneApi.current = api;
+    try {
+      gestureInteractionControllerRef.current =
+        createGestureInteractionController(api);
+    } catch (error) {
+      console.error("Gesture interaction controller setup failed:", error);
+      gestureInteractionControllerRef.current = null;
+    }
     sceneReadyRef.current = true;
     setSceneReady(true);
     setObjectCount(objects.length);
@@ -1943,6 +1965,7 @@ function App() {
 
       sceneReadyRef.current = false;
       sceneApi.current = null;
+      gestureInteractionControllerRef.current = null;
 
       pointerDrag.current = null;
 
@@ -2069,7 +2092,7 @@ function App() {
     updateStatus("Camera off");
   }, [queueWorldSave, updateStatus]);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (facingMode = cameraFacingMode) => {
     if (cameraStream.current) {
       setMode("camera");
       updateStatus("Camera connected");
@@ -2090,7 +2113,7 @@ function App() {
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: { ideal: "user" },
+            facingMode: { ideal: facingMode },
 
             width: { ideal: 640 },
 
@@ -2165,7 +2188,25 @@ function App() {
     } finally {
       if (cameraRequest.current === requestId) cameraRequest.current = null;
     }
-  }, [updateStatus]);
+  }, [cameraFacingMode, updateStatus]);
+
+  const switchCamera = useCallback(async () => {
+    if (!cameraStream.current) return;
+
+    const nextFacing = cameraFacingMode === "user" ? "environment" : "user";
+
+    try {
+      updateStatus("Switching camera...");
+
+      stopCamera();
+
+      setCameraFacingMode(nextFacing);
+
+      await startCamera(nextFacing);
+    } catch {
+      updateStatus("Could not switch camera");
+    }
+  }, [cameraFacingMode, startCamera, stopCamera, updateStatus]);
 
   const startHandTracking = useCallback(async () => {
     const requestId = trackingRequestId.current + 1;
@@ -2485,6 +2526,22 @@ function App() {
           } else if (!handDrag.current) {
             updateStatus(GESTURE_LABELS[currentGesture] || "Hand detected");
           }
+
+          // Complementary gesture-powered interaction layer (separate from
+          // existing hand-movement). Runs only when no drag is active.
+          if (gestureInteractionControllerRef.current) {
+            gestureInteractionControllerRef.current.update({
+              pose: currentGesture,
+              handWorldPosition: api.handWorldPosition,
+              handDragActive: !!handDrag.current,
+              setSelected,
+              setMessage,
+              playBounce,
+              playChime,
+              playCelebration,
+              experience: experienceRef.current,
+            }, now);
+          }
         } catch {
           updateStatus("Hand tracking paused");
         }
@@ -2658,6 +2715,8 @@ function App() {
         onOpenStudioCreation={openStudioCreation}
         onRemoveStudioCreation={deleteStudioCreation}
         startCamera={startCamera}
+        switchCamera={switchCamera}
+        cameraFacingMode={cameraFacingMode}
         resetLivingWorld={resetLivingWorld}
         cameraVideoRef={videoRef}
         sceneMountRef={mountRef}
