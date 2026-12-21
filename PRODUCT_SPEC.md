@@ -163,30 +163,34 @@ or adjust the proposed abilities before implementing them.
 The following items exist in the active checkout; they are not the complete
 product above:
 
-- A hash-based React app with a basic hub and experience navigation, plus a
-  Three.js Living Field, three environment presets, pointer dragging, up to 24
-  scene objects, and animated procedural actors/props.
-- The current Piku/Blob, Tiku/Bunny, and Miku/Robot procedural models and
-  simple movement/reaction behavior.
-- The playable Clockwork Grove: The Sleeping Grove, with three interconnected
-  puzzle checkpoints and level completion.
-- Optional webcam background mode and MediaPipe pinch-to-grab control for one
-  hand in the Living Field.
-- `TrainingSession`, challenges, and metrics are archived under
-  `src/_salvage/`; only landmark and hold-detection maths may be reused. They
-  are not active app experiences.
-- Studio controls for focused-character color and next-toy color/scale, with
-  saved creations that restore the selected character, color, scale setting,
-  and environment.
-- Separate versioned local-storage records persist Living World state, per-game
-  plays/best scores/completion/checkpoints, and Studio creations.
-- Responsive CSS, design tokens, keyboard focus styling, and reduced-motion
-  handling in the 3D animation loop.
+- A React app with hash navigation for Home, World, Games, Gestures, Studio,
+  and Companion, plus a Three.js Living World with five environment presets,
+  pointer/touch interaction, up to 24 field objects, and procedural characters
+  and playthings.
+- Piku/Blob (`blob`), Tiku/Bunny (`bunny`), and Miku/Robot (`bot`) with distinct
+  movement, reactions, and the same original character models.
+- A 12-game arcade catalog: Skyrail Rush, Ludo Kingdom, Gravity Flip, Crystal
+  Dash, Portal Puzzler, Connect Four, Snake Rush, Whack-a-Mole, Brick Breaker,
+  Memory Quest, 2048 Challenge, and Simon Says.
+- Optional, user-enabled camera background and MediaPipe hand controls in the
+  Living World. Gesture Play offers Portal Runner, Magic Hands, and Gesture
+  Playground with non-camera interaction paths.
+- A Creative Studio that previews existing character models, edits appearance
+  and environment settings, and saves, reopens, applies, edits, and removes
+  local creations.
+- Companion chat for all three characters. `server/index.mjs` provides a
+  server-side Groq chat endpoint; live chat requires a configured backend
+  endpoint and server-side `GROQ_API_KEY`. The browser does not receive the
+  provider key. The Companion does not automatically receive world, camera, or
+  game state, and its per-character chat history is not persisted.
+- Versioned browser-storage records for Living World state, arcade progress,
+  and Studio creations. Responsive CSS, shared design tokens, keyboard focus
+  styles, and reduced-motion support are present.
 
-A basic hash-routed hub exists, but it is not a full experience-card catalog.
-There is no verified AI Companion backend, shared audio, achievements, or
-shared progression system. See `docs/ARCHITECTURE.md` for target architecture
-direction; it is not a description of all currently implemented behavior.
+The archive under `src/_salvage/` is not an active app experience. See
+`docs/ARCHITECTURE.md` for target architecture direction; it is not a complete
+description of current behavior. A working local backend source is not proof
+that production hosting, credentials, or deployment have been configured.
 
 ## 5. V1 scope and release gates
 

@@ -17,7 +17,8 @@ export function createCompanionAdapter({
         return {
           state: "connected",
           label: "AI Companion ready",
-          detail: "Messages are sent to your configured backend companion endpoint.",
+          detail:
+            "Your messages and recent conversation history are sent to the configured secure backend.",
           voiceSupported: false,
         };
       }
@@ -25,7 +26,7 @@ export function createCompanionAdapter({
         state: "disconnected",
         label: "AI service not connected",
         detail:
-          "Connect a secure backend AI endpoint to unlock live chat and voice. Character animations and Play Together activities work locally right now.",
+          "Configure the secure backend endpoint to enable live chat. Character animations and Play Together activities work locally.",
         voiceSupported: false,
       };
     },
@@ -50,7 +51,6 @@ export function createCompanionAdapter({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             companionId: profile.id,
-            systemInstruction: profile.systemInstructionBlueprint,
             message: trimmed,
             history: history.slice(-12),
           }),

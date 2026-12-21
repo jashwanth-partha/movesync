@@ -1,20 +1,30 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# MoveSync
 
-# Run and deploy your AI Studio app
+MoveSync is a browser-based entertainment experience with an interactive Living
+World, arcade games, optional hand-controlled activities, a Creative Studio,
+and character-led Companion chat.
 
-This contains everything you need to run your app locally.
+## Run locally
 
-View your app in AI Studio: https://ai.studio/apps/77a316b3-9594-4429-bb2b-236a3ceb15a5
+Install dependencies with `npm install`. To enable live Companion chat, set
+`GROQ_API_KEY` in the root `.env` file and configure the public, non-secret
+frontend endpoint:
 
-## Run Locally
+```env
+GROQ_API_KEY=your-server-side-key
+VITE_COMPANION_ENDPOINT=http://127.0.0.1:3001/api/companion/chat
+```
 
-**Prerequisites:**  Node.js
+Never use a `VITE_` variable for the API key. Start the backend and frontend in
+separate terminals:
 
+```cmd
+npm run companion:server
+npm run dev
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+The backend reads `.env` server-side and calls Groq. The frontend sends chat
+messages only to the configured backend. If the endpoint or key is unavailable,
+live chat reports an error instead of returning a simulated answer.
+
+Build the frontend with `npm run build`; run the existing tests with `npm test`.

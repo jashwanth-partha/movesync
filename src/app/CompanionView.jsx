@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import CompanionMarkdown from "./CompanionMarkdown";
 import {
   checkAnswer,
   COMPANION_ORDER,
@@ -604,8 +605,8 @@ export default function CompanionView({
 }) {
   const [mode, setMode] = useState("chat"); // chat | play
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [voiceNotice, setVoiceNotice] = useState(null);
+  const [sendingCompanionId, setSendingCompanionId] = useState(null);
+  const sending = sendingCompanionId !== null;
   const [histories, setHistories] = useState({
     blob: [],
     bunny: [],
@@ -615,21 +616,36 @@ export default function CompanionView({
   const profile = getCompanionProfile(selected);
   const adapterStatus = defaultCompanionAdapter.getStatus();
   const messages = histories[profile.id] ?? [];
+  const messageStreamRef = useRef(null);
+  const shouldAutoScrollRef = useRef(true);
+  const activeCompanionIdRef = useRef(profile.id);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    const switchedCompanion = activeCompanionIdRef.current !== profile.id;
+    activeCompanionIdRef.current = profile.id;
+    if (switchedCompanion) shouldAutoScrollRef.current = true;
+
+    const stream = messageStreamRef.current;
+    if (!stream || !shouldAutoScrollRef.current) return;
+
+    stream.scrollTo({
+      top: stream.scrollHeight,
+      behavior: "auto",
+    });
+  }, [messages, sending, profile.id]);
 
   const handleChooseFriend = (creatureId) => {
     setSelected(creatureId);
-    setVoiceNotice(null);
     playCharacterGreeting(creatureId);
     onReactCreature?.(creatureId);
   };
 
   const handleSend = async (rawText) => {
     const trimmed = rawText.trim();
-    if (!trimmed || sending) return;
-    playSelect();
-    onReactCreature?.(profile.id);
-    setDraft("");
-
+    if (!trimmed || sendingRef.current) return;
+    sendingRef.current = true;
+    setSendingCompanionId(profile.id);
     const userMsg = { id: `u-${Date.now()}`, role: "user", text: trimmed };
     const prior = histories[profile.id] ?? [];
     setHistories((prev) => ({
@@ -637,31 +653,49 @@ export default function CompanionView({
       [profile.id]: [...(prev[profile.id] ?? []), userMsg],
     }));
 
-    setSending(true);
-    const result = await defaultCompanionAdapter.sendMessage({
-      profile,
-      message: trimmed,
-      history: prior,
-    });
-    setSending(false);
-
-    if (result.ok && result.reply) {
-      setHistories((prev) => ({
-        ...prev,
-        [profile.id]: [
-          ...(prev[profile.id] ?? []),
-          { id: `a-${Date.now()}`, role: "assistant", text: result.reply },
-        ],
-      }));
+    try {
+      playSelect();
       onReactCreature?.(profile.id);
-    } else if (result.notice) {
+      setDraft("");
+      const result = await defaultCompanionAdapter.sendMessage({
+        profile,
+        message: trimmed,
+        history: prior,
+      });
+
+      if (result.ok && result.reply) {
+        setHistories((prev) => ({
+          ...prev,
+          [profile.id]: [
+            ...(prev[profile.id] ?? []),
+            { id: `a-${Date.now()}`, role: "assistant", text: result.reply },
+          ],
+        }));
+        onReactCreature?.(profile.id);
+      } else if (result.notice) {
+        setHistories((prev) => ({
+          ...prev,
+          [profile.id]: [
+            ...(prev[profile.id] ?? []),
+            { id: `s-${Date.now()}`, role: "system", text: result.notice },
+          ],
+        }));
+      }
+    } catch {
       setHistories((prev) => ({
         ...prev,
         [profile.id]: [
           ...(prev[profile.id] ?? []),
-          { id: `s-${Date.now()}`, role: "system", text: result.notice },
+          {
+            id: `s-${Date.now()}`,
+            role: "system",
+            text: `Could not complete the message to ${profile.name}. Please try again.`,
+          },
         ],
       }));
+    } finally {
+      sendingRef.current = false;
+      setSendingCompanionId(null);
     }
   };
 
@@ -757,16 +791,24 @@ export default function CompanionView({
       <footer className="companion-ribbon-wrap">
         {mode === "chat" ? (
           <div className="companion-chat-ribbon">
-            <div className="companion-status-line" role="status">
-              <span className={`companion-conn-label is-${adapterStatus.state}`}>
-                {adapterStatus.state === "connected"
-                  ? adapterStatus.label
-                  : "Visual preview · Live AI queued for VS Code"}
-              </span>
+            <div className="companion-status-line">
+              <div
+                className="companion-service-state"
+                role="status"
+                aria-live="polite"
+              >
+                <span className={`companion-conn-label is-${adapterStatus.state}`}>
+                  {adapterStatus.label}
+                </span>
+                <span className="companion-service-detail">
+                  {adapterStatus.detail}
+                </span>
+              </div>
               {messages.length > 0 && (
                 <button
                   type="button"
                   className="companion-link-btn"
+                  disabled={sendingCompanionId === profile.id}
                   onClick={handleResetChat}
                 >
                   Clear history
@@ -775,8 +817,17 @@ export default function CompanionView({
             </div>
 
             {messages.length > 0 ? (
-              <div className="companion-message-stream" aria-live="polite">
-                {messages.slice(-4).map((msg) => (
+              <div
+                className="companion-message-stream"
+                aria-live="polite"
+                ref={messageStreamRef}
+                onScroll={(event) => {
+                  const stream = event.currentTarget;
+                  shouldAutoScrollRef.current =
+                    stream.scrollHeight - stream.scrollTop - stream.clientHeight < 80;
+                }}
+              >
+                {messages.map((msg) => (
                   <div
                     key={msg.id}
                     className={`companion-msg companion-msg--${msg.role}`}
@@ -788,9 +839,27 @@ export default function CompanionView({
                           ? profile.name
                           : "Notice"}
                     </strong>
-                    <span>{msg.text}</span>
+                    {msg.role === "assistant" ? (
+                      <CompanionMarkdown text={msg.text} />
+                    ) : (
+                      <div className="companion-message-content">{msg.text}</div>
+                    )}
                   </div>
                 ))}
+                {sendingCompanionId === profile.id && (
+                  <div
+                    className="companion-msg companion-msg--assistant companion-msg--thinking"
+                    role="status"
+                    aria-label={`${profile.name} is thinking`}
+                  >
+                    <strong>{profile.name}</strong>
+                    <span className="companion-thinking-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="companion-starter-ribbon" aria-label="Conversation starters">
@@ -807,10 +876,6 @@ export default function CompanionView({
               </div>
             )}
 
-            {voiceNotice && (
-              <p className="companion-voice-note" role="status">{voiceNotice}</p>
-            )}
-
             <form
               className="companion-composer-bar"
               onSubmit={(event) => {
@@ -818,31 +883,11 @@ export default function CompanionView({
                 handleSend(draft);
               }}
             >
-              <button
-                type="button"
-                className="companion-mic-btn"
-                aria-label={`Voice input with ${profile.name} (queued for AI integration)`}
-                onClick={() => {
-                  playSelect();
-                  setVoiceNotice(
-                    "Voice ready for future AI integration — connect a speech & LLM backend in VS Code to enable live talk.",
-                  );
-                }}
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true">
-                  <rect x="7" y="2.5" width="6" height="9.5" rx="3" />
-                  <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7 17.5h6" />
-                </svg>
-              </button>
               <input
                 type="text"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder={
-                  adapterStatus.state === "connected"
-                    ? `Chat with ${profile.name}...`
-                    : `Preview a note to ${profile.name} (live AI queued for VS Code)...`
-                }
+                placeholder={`Ask ${profile.name} anything...`}
                 aria-label={`Message for ${profile.name}`}
               />
               <button
@@ -850,7 +895,7 @@ export default function CompanionView({
                 className="universe-btn universe-btn--primary"
                 disabled={!draft.trim() || sending}
               >
-                {sending ? "..." : "Send"}
+                {sendingCompanionId === profile.id ? "Sending…" : "Send"}
               </button>
             </form>
           </div>

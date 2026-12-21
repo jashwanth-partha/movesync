@@ -45,4 +45,21 @@ test("companionAdapter sends messages when configured endpoint responds cleanly"
   assert.equal(result.ok, true);
   assert.equal(result.reply, "Hi from Piku!");
   assert.equal(receivedPayload.companionId, "blob");
+  assert.equal("systemInstruction" in receivedPayload, false);
+});
+
+test("companionAdapter reports backend failures without fabricating a reply", async () => {
+  const adapter = createCompanionAdapter({
+    endpoint: "https://example.test/companion",
+    fetchImpl: async () => ({ ok: false, status: 502 }),
+  });
+
+  const result = await adapter.sendMessage({
+    profile: PROFILE,
+    message: "Can you help?",
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reply, null);
+  assert.match(result.notice, /error \(502\)/i);
 });
