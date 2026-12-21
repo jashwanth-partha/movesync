@@ -6,6 +6,7 @@ MoveSync is an interactive, browser-based entertainment experience built around 
 
 Rather than being a collection of disconnected mini-apps, MoveSync brings its experiences together in one interactive environment.
 
+EXPLORE MOVESYNC: https://movesync-five.vercel.app
 ---
 
 ## ✨ Features
